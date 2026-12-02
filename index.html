@@ -1584,9 +1584,39 @@ function attachCarModel(template, color, mesh, body, glass, wheelNames) {
 }
 
 // Une créature animée : le squelette est cloné, l'animation de ralenti est posée (repère du siège du pilote), les autres sont prêtes à fondre.
+// Sphère englobante de toutes les poses des clips (repère du maillage), calculée une fois par modèle : la sphère de la pose de liaison
+// ne suit pas l'animation, d'où l'ancien `frustumCulled: false` qui faisait dessiner chaque créature dans chaque passe, même hors champ.
+const creatureSpheres = new WeakMap();
+function creatureSphere(template, clips) {
+  if (!creatureSpheres.has(template)) {
+    const probe = cloneSkinned(template);
+    const mixer = new THREE.AnimationMixer(probe);
+    const meshes = [];
+    probe.traverse((node) => { if (node.isSkinnedMesh) meshes.push(node); });
+    const box = new THREE.Box3();
+    for (const clip of clips) {
+      mixer.stopAllAction();
+      mixer.clipAction(clip).play();
+      for (let step = 0; step <= 24; step++) {
+        mixer.setTime((clip.duration * step) / 24);
+        probe.updateMatrixWorld(true);
+        for (const mesh of meshes) {
+          mesh.computeBoundingBox();
+          box.union(mesh.boundingBox);
+        }
+      }
+    }
+    const sphere = box.getBoundingSphere(new THREE.Sphere());
+    sphere.radius *= 1.2; // marge : le rugissement et les fondus ne sont pas échantillonnés image par image
+    creatureSpheres.set(template, sphere);
+  }
+  return creatureSpheres.get(template);
+}
+
 function attachCreature(template, clips, { saddle }, body) {
   const model = cloneSkinned(template);
-  model.traverse((node) => { if (node.isMesh) Object.assign(node, { castShadow: true, frustumCulled: false }); }); // la sphère englobante est celle de la pose de liaison
+  const sphere = creatureSphere(template, clips);
+  model.traverse((node) => { if (node.isMesh) Object.assign(node, { castShadow: true, boundingSphere: sphere.clone() }); });
   body.add(model);
   const mixer = new THREE.AnimationMixer(model);
   const actions = Object.fromEntries(clips.map((clip) => [clip.name, mixer.clipAction(clip)]));
