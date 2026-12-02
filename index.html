@@ -1613,10 +1613,29 @@ function creatureSphere(template, clips) {
   return creatureSpheres.get(template);
 }
 
+// dette: sondes de diagnostic du coût du T-Rex, à retirer une fois la cause fixée | reprise: après la mesure sur GPU réel
+// `?diag=` liste de : invisible (T-Rex caché), ombre (n'en projette plus), normale (sans normal map), rugosite (sans carte de rugosité), basique (matériau sans éclairage), sansgtao (GTAO coupé)
+const diag = new URLSearchParams(location.search).get('diag')?.split(',') ?? [];
+function applyDiag(model) {
+  model.traverse((node) => {
+    if (!node.isMesh) return;
+    if (diag.includes('ombre')) node.castShadow = false;
+    if (diag.includes('normale')) Object.assign(node.material, { normalMap: null, needsUpdate: true });
+    if (diag.includes('rugosite')) Object.assign(node.material, { roughnessMap: null, needsUpdate: true });
+    if (diag.includes('basique')) node.material = new THREE.MeshBasicMaterial({ map: node.material.map });
+  });
+  if (diag.includes('invisible')) model.visible = false;
+}
+
 function attachCreature(template, clips, { saddle }, body) {
   const model = cloneSkinned(template);
   const sphere = creatureSphere(template, clips);
-  model.traverse((node) => { if (node.isMesh) Object.assign(node, { castShadow: true, boundingSphere: sphere.clone() }); });
+  model.traverse((node) => {
+    if (!node.isMesh) return;
+    Object.assign(node, { castShadow: true, boundingSphere: sphere.clone() });
+    node.material.metalnessMap = null; // le métal du modèle est constant à 0 : la carte multipliait 0 par un texel, un échantillon de plus par pixel pour rien
+  });
+  applyDiag(model);
   body.add(model);
   const mixer = new THREE.AnimationMixer(model);
   const actions = Object.fromEntries(clips.map((clip) => [clip.name, mixer.clipAction(clip)]));
@@ -2560,6 +2579,7 @@ const gtaoPass = new GTAOPass(scene, camera, innerWidth, innerHeight);
 gtaoPass.updateGtaoMaterial({ radius: 0.6, samples: 8 });
 composer.addPass(new RenderPass(scene, camera));
 composer.addPass(gtaoPass);
+gtaoPass.enabled = !diag.includes('sansgtao');
 composer.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.15, 0.5, 0.9));
 composer.addPass(new OutputPass());
 composer.addPass(new SMAAPass(innerWidth, innerHeight));
