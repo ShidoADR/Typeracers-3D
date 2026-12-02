@@ -2543,6 +2543,20 @@ resizeComposer();
 
 applyMap(chosenMap);
 
+// Chaque véhicule est dessiné une fois hors champ pendant le chargement : programmes (ombre, GTAO, rendu), textures et os sont prêts
+// avant le premier choix au menu ou le départ, au lieu de bloquer l'image où le véhicule apparaît. Les matériaux ne sont pas libérés : leurs programmes restent.
+function warmVehicles() {
+  const views = Object.keys(carStyles).map((model) => buildCarView(createCar({ lane: 0, color: skinColors[0], model }), 0));
+  for (const { mesh } of views) {
+    mesh.position.y = -1000;
+    mesh.traverse((node) => { node.frustumCulled = false; }); // sans cela, hors champ, rien ne serait dessiné ni compilé
+    scene.add(mesh);
+  }
+  composer.render();
+  for (const { mesh } of views) scene.remove(mesh);
+}
+warmVehicles();
+
 const clock = new THREE.Clock();
 let lastFocus = null;
 
