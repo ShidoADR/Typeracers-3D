@@ -30,6 +30,7 @@ const CONFIG = {
     wheelCylinderTest: false,
     materialOf: (name) => ({ rims_Rim_0: 'rim', tyres_Tyre_0: 'tire', brakes_brake_0: 'metal', MIRRORS_Mirrors_0: 'dark', EXHAUST_Exhaust_0: 'metal', GLASS_Glass_0: 'glass', grips_Grips_0: 'dark' })[name],
     classified: 'CHASSIS_Bike_0',
+    handlebar: { grips: 'grips_Grips_0', skip: ['MIRRORS_Mirrors_0', 'GLASS_Glass_0'], box: [-0.45, 0.45, 0.72, 1.06, 0.3, 0.6] }, // [x0, x1, y0, y1, z0, z1] : les pièces connexes entièrement dans cette boîte tournent avec les poignées
   },
   trottinette: {
     scale: 1.106, // 1,2 m de long et de haut à l'origine -> 1,33 m de long, guidon à 1,39 m : agrandie de 14 % pour ne pas sembler jouet à côté d'un pilote de 1,92 m (Xiaomi réelle : 1,08 x 1,14 m)
@@ -160,6 +161,43 @@ function components(tris) {
   for (const t of tris) for (const p of [t.a, t.b, t.c]) if (!parent.has(key(p))) parent.set(key(p), key(p));
   for (const t of tris) { const r = find(key(t.a)); parent.set(find(key(t.b)), r); parent.set(find(key(t.c)), r); }
   return tris.map((t) => find(key(t.a)));
+}
+
+// Redresse le guidon : la moto source est garée, guidon braqué. Les pièces connexes (poignées, tubes, leviers) entièrement dans la boîte tournent d'un bloc
+// autour du milieu des poignées, pour que poignée droite -> poignée gauche devienne parallèle à +x, puis recentrés sur x = 0 : le guidon braqué pivotait autour de l'axe de direction,
+// qui est à x = 0, et décalait son milieu. Les rétroviseurs, la vitre et le carénage ne bougent pas.
+function straightenHandlebar(tris, cfg) {
+  const mid = (list) => [0, 1, 2].map((k) => { const v = list.flatMap((t) => [t.a[k], t.b[k], t.c[k]]); return (Math.min(...v) + Math.max(...v)) / 2; });
+  const grips = tris.filter((t) => t.mesh === cfg.grips);
+  const left = mid(grips.filter((t) => t.a[0] > 0)), right = mid(grips.filter((t) => t.a[0] <= 0));
+  const v = left.map((x, i) => x - right[i]);
+  const length = Math.hypot(...v);
+  const axis = v.map((x) => x / length);
+  const angle = Math.acos(Math.min(1, axis[0]));
+  const centre = left.map((x, i) => (x + right[i]) / 2);
+  console.log('guidon : poignées', left.map((x) => +x.toFixed(3)), right.map((x) => +x.toFixed(3)), `écart ${((angle * 180) / Math.PI).toFixed(2)}°`);
+  if (angle < 0.01) return;
+  const [x0, x1, y0, y1, z0, z1] = cfg.box;
+  const comp = components(tris.filter((t) => !cfg.skip.includes(t.mesh)));
+  const candidates = tris.filter((t) => !cfg.skip.includes(t.mesh));
+  const inside = (t) => t.mesh === cfg.grips || [t.a, t.b, t.c].every((p) => p[0] >= x0 && p[0] <= x1 && p[1] >= y0 && p[1] <= y1 && p[2] >= z0 && p[2] <= z1);
+  const outside = new Set(candidates.flatMap((t, i) => (inside(t) ? [] : [comp[i]])));
+  const moved = candidates.filter((t, i) => t.part === 'body' && !outside.has(comp[i]));
+  // rotation de Rodrigues autour de k = axis x +x, de l'angle `angle`
+  const k = [0, axis[2], -axis[1]].map((x) => x / Math.hypot(axis[1], axis[2]));
+  const sin = Math.sin(angle), cos = axis[0];
+  const turn = (u) => {
+    const dot = k[0] * u[0] + k[1] * u[1] + k[2] * u[2];
+    const cross = [k[1] * u[2] - k[2] * u[1], k[2] * u[0] - k[0] * u[2], k[0] * u[1] - k[1] * u[0]];
+    return [0, 1, 2].map((i) => u[i] * cos + cross[i] * sin + k[i] * dot * (1 - cos));
+  };
+  for (const t of moved) {
+    for (const key of ['a', 'b', 'c']) t[key] = turn(t[key].map((x, i) => x - centre[i])).map((x, i) => (i === 0 ? x - centre[0] : x) + centre[i]);
+    t.n = t.n.map(turn);
+  }
+  console.log('guidon redressé :', moved.length, 'triangles déplacés');
+  const movedSet = new Set(moved);
+  if (process.env.DEBUG_GUIDON) fs.writeFileSync(process.env.DEBUG_GUIDON, JSON.stringify(tris.map((t) => [t.a, t.b, t.c, movedSet.has(t) ? 1 : 0, t.mesh, t.material])));
 }
 
 // ---------- écriture ----------
@@ -314,6 +352,7 @@ async function main([kind, source, out, photo]) {
   for (const t of tris) for (const p of [t.a, t.b, t.c]) p[0] += recentre;
   for (const s of ['f', 'r']) centers[s].x += recentre;
   for (const t of wheelTris) t.part = sideOf(t);
+  if (cfg.handlebar) straightenHandlebar(tris, cfg.handlebar);
   if (cfg.wheelCylinderTest) {
     // les jantes de la trottinette sont dans le maillage du cadre : on reprend les composants connexes entièrement dans le disque d'une roue
     const comp = components(tris);

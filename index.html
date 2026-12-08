@@ -411,6 +411,7 @@
 <script src="/typing.js"></script>
 <script id="simulation">
 const trackWidth = 16;
+const sidewalkEnd = trackWidth / 2 + 4.5;
 const sampleCount = 800;
 const maxSpeed = 95;
 const startLineSetback = 3;
@@ -802,6 +803,13 @@ function sidewalkLift(offset) {
   return activeMap.sidewalk && Math.abs(offset) > trackWidth / 2 && Math.abs(offset) < sidewalkEnd ? roadLift + 0.12 : 0;
 }
 
+const spectatorLift = 0.05;
+
+function spectatorOffset() {
+  const reach = activeMap.sidewalk ? sidewalkEnd - trackWidth / 2 - 2.6 - 0.4 : 2.6;
+  return trackWidth / 2 + 2.6 + Math.random() * reach;
+}
+
 function trackside(index, offset) {
   const point = track.points[wrapIndex(index)];
   const tangent = track.tangents[wrapIndex(index)];
@@ -834,15 +842,15 @@ function buildTrackside() {
   const heads = new THREE.InstancedMesh(new THREE.SphereGeometry(0.24, 8, 6), new THREE.MeshStandardMaterial({ color: 0xe0b08a, roughness: 0.8 }), crowdCount);
   for (let i = 0; i < crowdCount; i++) {
     const side = i % 2 ? 1 : -1;
-    const spot = trackside(crowdStart + Math.floor(i / 4), side * (trackWidth / 2 + 2.6 + Math.random() * 2.6));
+    const spot = trackside(crowdStart + Math.floor(i / 4), side * spectatorOffset());
     const scale = 0.9 + Math.random() * 0.25;
     placement.rotation.set(0, Math.random() * Math.PI, 0);
     placement.scale.setScalar(scale);
-    placement.position.set(spot.x, spot.y + 0.6 * scale, spot.z);
+    placement.position.set(spot.x, spot.y + spectatorLift + 0.6 * scale, spot.z);
     placement.updateMatrix();
     bodies.setMatrixAt(i, placement.matrix);
     bodies.setColorAt(i, tint.setHSL(Math.random(), 0.7, 0.5));
-    placement.position.y = spot.y + 1.45 * scale;
+    placement.position.y = spot.y + spectatorLift + 1.45 * scale;
     placement.updateMatrix();
     heads.setMatrixAt(i, placement.matrix);
   }
@@ -858,11 +866,11 @@ function buildTrackside() {
     const spectatorCount = 48;
     for (let i = 0; i < spectatorCount; i++) {
       const side = i % 2 ? 1 : -1;
-      const spot = trackside(crowdStart + Math.floor(i * (crowdEnd - crowdStart) / spectatorCount), side * (trackWidth / 2 + 2.6 + Math.random() * 2.6));
+      const spot = trackside(crowdStart + Math.floor(i * (crowdEnd - crowdStart) / spectatorCount), side * spectatorOffset());
       const center = trackside(crowdStart + Math.floor(i * (crowdEnd - crowdStart) / spectatorCount), 0);
       const { scene: model, animations } = models[Math.floor(Math.random() * models.length)];
       const spectator = cloneSkinned(model);
-      spectator.position.set(spot.x, spot.y, spot.z);
+      spectator.position.set(spot.x, spot.y + spectatorLift, spot.z);
       spectator.rotation.y = Math.atan2(center.x - spot.x, center.z - spot.z);
       spectator.scale.setScalar(0.92 + Math.random() * 0.13);
       const casters = [];
@@ -905,7 +913,6 @@ function buildHorizon(geometry, { count, radius, width, height, tint, vertexColo
 
 const facadeCell = 3.6;
 const floorHeight = 3.3;
-const sidewalkEnd = trackWidth / 2 + 4.5;
 
 function buildSidewalksAndMarkings() {
   const paint = { color: 0xf2f2f2, roughness: 0.6 };
@@ -1397,7 +1404,7 @@ const wheelGrips = [1, -1].map((side) => {
 const riderPoses = {
   // assis dans une voiture : le bassin sur le siège, les cuisses vers l'avant, les pieds sur les pédales (repère du conducteur : `seat` le place dans la voiture)
   voiture: { driver: true, hips: [0, 0.66, -0.06], lean: 0.05, grips: wheelGrips, slope: -Math.tan(steeringWheel.tilt), feet: [[0.13, 0.5, 0.62], [-0.13, 0.5, 0.62]], toe: [0, -0.3, 1], knee: [0.25, 1, 0.3], elbow: [1, -0.3, -0.3], thumb: 0 },
-  moto: { hips: [0, 0.91, -0.36], lean: 1.05, grips: [[0.29, 0.83, 0.325, 0.02, [0.389, -0.379, -0.84]], [-0.243, 0.926, 0.436, 0.02, [-0.667, 0.264, -0.697]]], slope: 0.35, feet: [[0.2, 0.49, -0.2], [-0.2, 0.49, -0.2]], toe: [0, -0.12, 0.17], knee: [0.5, 0.15, 1], elbow: [1.5, -0.3, -0.2] },
+  moto: { hips: [0, 0.87, -0.36], lean: 1.05, grips: [[0.266, 0.89, 0.389, 0.02, [0.72, -0.334, -0.608]], [-0.266, 0.89, 0.389, 0.02, [-0.72, -0.334, -0.608]]], slope: 0.35, feet: [[0.2, 0.49, -0.2], [-0.2, 0.49, -0.2]], toe: [0, -0.12, 0.17], knee: [0.5, 0.15, 1], elbow: [1.5, -0.3, -0.2] },
   // debout sur le plateau (dessus à y = 0,24 derrière, 0,26 devant, l'avant du pied sur le point le plus haut), semelles à plat : la cheville est à 0,079 au-dessus de la semelle
   // à califourchon à la base du cou du T-Rex (repère de la créature au repos, au ralenti : dos à 1,71 m, cou dessus à 1,71 m en z = 1,05), mains sur les épaules du cou
   trottinette: { hips: [0, 1.3, -0.05], lean: 0.02, grips: [[0.205, 1.373, 0.312, 0.02, [1, 0, 0]], [-0.205, 1.373, 0.312, 0.02, [-1, 0, 0]]], slope: 0.2, feet: [[0.04, 0.338, 0.1], [-0.04, 0.32, -0.17]], toe: [0, -0.048, 0.159], knee: [0.3, 0.1, 1], elbow: [1, -0.3, -0.2] },
@@ -1436,6 +1443,9 @@ const thumbFlesh = 0.01;
 const thumbUnderRadians = -0.25; // où le pouce se pose sous la poignée : 0 = pile dessous, positif = vers l'avant
 const thumbTipRadians = 0.6;
 const thumbPoleAcross = 0.3;
+
+const pelvisShare = 0.8; // part de l'inclinaison du buste que prend le bassin : le pli du dos se répartit au lieu de tout tomber sur la jonction bassin-dos
+const spineLean = [0.9, 0.95, 1]; // inclinaison de Spine, Spine1, Spine2 en part de `lean` : le dos se courbe progressivement
 
 function poseRider(rider, { hips: hipsAt, lean, grips, slope, feet, toe, knee, elbow, thumb: thumbUnder = thumbUnderRadians }) {
   const bone = (name) => rider.getObjectByName(`mixamorig${name}`); // GLTFLoader retire le « : » des noms Mixamo
@@ -1520,11 +1530,12 @@ function poseRider(rider, { hips: hipsAt, lean, grips, slope, feet, toe, knee, e
   const hips = bone('Hips');
   rider.updateMatrixWorld(true);
   hips.position.copy(hips.parent.worldToLocal(vec(hipsAt)));
+  turn(hips, vec([1, 0, 0]), lean * pelvisShare); // +x amène +y vers +z : le bassin bascule vers l'avant
   const spine = ['Spine', 'Spine1', 'Spine2', 'Neck', 'Head'].map(bone);
   rider.updateMatrixWorld(true);
   const lengths = spine.slice(0, -1).map((node, i) => at(spine[i + 1]).distanceTo(at(node)));
   spine.slice(0, -1).forEach((node, i) => {
-    const angle = i < 3 ? lean : lean * 0.4;
+    const angle = i < 3 ? lean * spineLean[i] : lean * 0.4;
     aim(node, spine[i + 1], at(node).add(vec([0, Math.cos(angle), Math.sin(angle)]).multiplyScalar(lengths[i])));
   });
   // la tête reste droite devant : on annule une partie de l'inclinaison du buste
