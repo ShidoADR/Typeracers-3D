@@ -126,7 +126,7 @@ function createRace(room) {
     punctureMode: room.punctureMode,
     cars: drivers.map((driver, i) => ({
       ...driver, lane: (i - (drivers.length - 1) / 2) * laneSpacing,
-      typed: 0, punctures: 0, penaltyUntil: 0, penaltySpan: 0, finished: false, finishTime: 0, unranked: false,
+      typed: 0, punctures: 0, streak: 0, penaltyUntil: 0, penaltySpan: 0, finished: false, finishTime: 0, unranked: false,
       watch: { received: 0, times: [] },
     })),
   };
@@ -161,9 +161,11 @@ function botTypes(race, bot, now) {
       bot.penaltySpan = punctureDuration(race, bot);
       bot.penaltyUntil = now + bot.penaltySpan * 1000;
       bot.punctures++;
+      bot.streak = 0;
       bot.keystrokeBudget = 0;
-    } else if (++bot.typed === race.text.length) {
-      finish(race, bot, now);
+    } else {
+      bot.streak++;
+      if (++bot.typed === race.text.length) finish(race, bot, now);
     }
   }
 }

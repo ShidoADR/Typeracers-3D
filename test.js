@@ -138,6 +138,14 @@ async function checkClientMatchesServer() {
   assert.deepEqual([tied.me.typed, tied.me.punctures], [tied.serverMe.typed, tied.serverMe.punctures], `progression : ${tied.me.typed} sur le poste, ${tied.serverMe.typed} au serveur`);
 }
 
+// La série (et le turbo) d'un autre pilote : celle du serveur, pas une reconstitution entre deux diffusions.
+async function checkRemoteStreak() {
+  const { createCar, adoptRemoteCar } = await loadSimulation();
+  const rival = createCar({ id: 'rival', lane: 0, typed: 3, streak: 3 });
+  adoptRemoteCar(rival, { typed: 5, punctures: 1, penaltyUntil: 0, penaltySpan: 0, finished: false, finishTime: 0, unranked: false, streak: 2 }, 'me');
+  assert.equal(rival.streak, 2, `faute puis deux frappes dans la même diffusion : série ${rival.streak}, 2 au serveur`);
+}
+
 function checkPlausibility() {
   const at = (count, interval, jitter = 0) => Array.from({ length: count }, (_, i) => Math.round(i * interval + (i % 2) * jitter));
   assert(looksInhuman(at(60, 40)), '25 frappes/s soutenues : non classé');
@@ -242,6 +250,8 @@ async function checkNetworkRace() {
   assert(car(bao.id).finished && car(bao.id).finishTime > 1, 'le serveur chronomètre l’arrivée');
   assert(car(bao.id).unranked, 'texte entier tapé en rafale : non classé');
   assert(running.cars.some((candidate) => candidate.isBot && candidate.typed > 0), 'les bots tapent');
+  assert.deepEqual(running.cars.map((candidate) => Number.isInteger(candidate.streak)), running.cars.map(() => true), 'le serveur tient la série de chaque voiture, bots compris');
+  assert.deepEqual([car(ana.id).streak, car(bao.id).streak], [0, text.length], 'série remise à zéro par la crevaison, sinon une par frappe');
 
   ana.leave();
   await pause(200);
@@ -392,6 +402,7 @@ checkPunctureRule()
   .then(checkServerReplay)
   .then(checkCatchUpMode)
   .then(checkClientMatchesServer)
+  .then(checkRemoteStreak)
   .then(checkPlausibility)
   .then(checkTexts)
   .then(checkNetworkRace)

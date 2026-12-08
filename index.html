@@ -543,13 +543,12 @@ function pressKey(race, car, character) {
   return car.punctures > car.judgedPunctures ? 'locked' : typeCharacter(race, car, character);
 }
 
-// État d'une voiture reçu du serveur : les autres sont recopiées ; la sienne garde sa progression locale,
-// en avance sur le serveur, mais prend la crevaison qu'il a jugée.
+// État d'une voiture reçu du serveur : les autres sont recopiées, série comprise ; la sienne garde sa
+// progression locale, en avance sur le serveur, mais prend la crevaison qu'il a jugée.
 function adoptRemoteCar(car, remote, ownId) {
   if (car.id !== ownId) {
-    const { typed, punctures, penaltyUntil, penaltySpan, finished, finishTime, unranked } = remote;
-    const streak = punctures > car.punctures ? 0 : car.streak + Math.max(0, typed - car.typed);
-    Object.assign(car, { typed, punctures, penaltyUntil, penaltySpan, finished, finishTime, streak, unranked });
+    const { typed, punctures, streak, penaltyUntil, penaltySpan, finished, finishTime, unranked } = remote;
+    Object.assign(car, { typed, punctures, streak, penaltyUntil, penaltySpan, finished, finishTime, unranked });
   } else {
     car.unranked = remote.unranked;
     if (remote.finished) car.finishTime = remote.finishTime;
