@@ -1776,6 +1776,14 @@ function createDustCloud({ capacity = 500, sizeScale = 1, rise = 1.6, decay = 0.
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   const points = new THREE.Points(geometry, new THREE.PointsMaterial({ size: 3.2 * sizeScale, color: 0xd9b98a, transparent: true, opacity: 0.45, depthWrite: false, map: dustTexture }));
+  // le carré d'un point a la profondeur de son centre : on recule la profondeur d'un rayon (sans bouger le point à l'écran) pour qu'un véhicule cache le grain qui le touche
+  points.material.customProgramCacheKey = () => 'dust-depth-push';
+  points.material.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader.replace('#include <logdepthbuf_vertex>', `
+      vec4 pushed = projectionMatrix * vec4( mvPosition.xy, mvPosition.z - size * 0.5, 1.0 );
+      gl_Position.z = pushed.z / pushed.w * gl_Position.w;
+      #include <logdepthbuf_vertex>`);
+  };
   points.frustumCulled = false;
   scene.add(points);
   const cloud = { points, positions, life: new Float32Array(capacity), cursor: 0, capacity, sizeScale, rise, decay };
