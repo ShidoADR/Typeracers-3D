@@ -337,6 +337,13 @@
     <ul>
       <li>Textures et HDRI : Poly Haven</li>
       <li>Humains : MakeHuman / MPFB</li>
+      <li>Moteur du coupé : « Car Engine: Maserati GranTurismo Switch to Sport », myeclecticself (Freesound) · <a href="https://freesound.org/people/myeclecticself/sounds/585215/" target="_blank" rel="noopener">freesound.org</a></li>
+      <li>Moteur de la rallye : « Car Go Fast! », Beetlemuse (Freesound) · <a href="https://freesound.org/people/Beetlemuse/sounds/678961/" target="_blank" rel="noopener">freesound.org</a></li>
+      <li>Moteur du pick-up : « Motor Loop », soundjoao (Freesound) · <a href="https://freesound.org/people/soundjoao/sounds/325808/" target="_blank" rel="noopener">freesound.org</a></li>
+      <li>Moteur du buggy : « Sedan engine loop », Dmitry_mansurev64 (Freesound) · <a href="https://freesound.org/people/Dmitry_mansurev64/sounds/748027/" target="_blank" rel="noopener">freesound.org</a></li>
+      <li>Moteur de la moto : « VtwinMotorcyclePullUp-Away », TheNashvilleJason (Freesound) · <a href="https://freesound.org/people/TheNashvilleJason/sounds/420464/" target="_blank" rel="noopener">freesound.org</a></li>
+      <li>Pas du T-Rex : « GiantStompFootsteps », RobHorror240 (Freesound) · <a href="https://freesound.org/people/RobHorror240/sounds/622737/" target="_blank" rel="noopener">freesound.org</a></li>
+      <li>Rugissement du T-Rex : « T-rex Calls », CaveboyTup (OpenGameArt) · <a href="https://opengameart.org/content/t-rex-calls" target="_blank" rel="noopener">opengameart.org</a></li>
     </ul>
     <h3>ANIMATIONS</h3>
     <ul><li>Adobe Mixamo</li></ul>
@@ -1196,9 +1203,11 @@ function buildNumberMaterial(number) {
   return new THREE.MeshStandardMaterial({ map: texture, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, roughness: 0.6 });
 }
 
+// `sound` : le son du véhicule suivi. `engine` boucle l'enregistrement `file` (vitesse de lecture de `idle` à `top`, passe-bas jusqu'à `cutoff`) ; `electric` et `creature` sont synthétisés ou calés sur l'animation.
 const carStyles = {
   rallye: {
     label: 'Rallye',
+    sound: { kind: 'engine', file: 'moteur_rallye.wav', idle: 0.55, top: 1.35, gain: 0.65, cutoff: 2500 },
     body: [[-2.05, 0.38], [2, 0.38], [2.08, 0.62], [1.95, 0.86], [0.85, 0.98], [-1.9, 1], [-2.08, 0.8]],
     cabin: [[0.9, 0.94], [0.2, 1.46], [-1.05, 1.48], [-1.7, 0.96]],
     nose: [0.72, 2.1],
@@ -1216,6 +1225,7 @@ const carStyles = {
   },
   coupe: {
     label: 'Coupé',
+    sound: { kind: 'engine', file: 'moteur_coupe.wav', idle: 1, top: 2.4, gain: 0.6, cutoff: 3500 },
     body: [[-2.1, 0.38], [2.1, 0.38], [2.18, 0.55], [1.9, 0.74], [0.7, 0.86], [-1.6, 0.92], [-2.15, 0.78]],
     cabin: [[0.75, 0.82], [-0.1, 1.28], [-0.9, 1.28], [-1.9, 0.88]],
     nose: [0.5, 2.22],
@@ -1230,6 +1240,7 @@ const carStyles = {
   },
   pickup: {
     label: 'Pick-up',
+    sound: { kind: 'engine', file: 'moteur_pickup.wav', idle: 1, top: 2, gain: 0.8, cutoff: 1800 },
     body: [[-2.1, 0.45], [2.05, 0.45], [2.12, 0.75], [2, 1.02], [0.95, 1.1], [-2.1, 1.1]],
     cabin: [[0.9, 1.06], [0.55, 1.6], [-0.4, 1.6], [-0.5, 1.06]],
     nose: [0.9, 2.12],
@@ -1249,6 +1260,7 @@ const carStyles = {
   },
   buggy: {
     label: 'Buggy',
+    sound: { kind: 'engine', file: 'moteur_buggy.wav', idle: 1, top: 2.3, gain: 0.5, cutoff: 3000 },
     body: [[-1.9, 0.38], [2, 0.38], [2.1, 0.55], [1.6, 0.78], [0.6, 0.85], [-1.2, 0.9], [-1.9, 1.05]],
     nose: [0.5, 2.14],
     tail: [0.75, -1.97],
@@ -1268,9 +1280,11 @@ const carStyles = {
     ],
   },
   // Deux-roues : pas de forme de secours (sans leur .glb on retombe sur la rallye), pilote posé à la main (riderPoses),
+  // `mirror: false` = pas de rétroviseur (absent : rétroviseur présent),
   // `lean` = inclinaison du véhicule entier dans les virages (rad par unité de braquage, braquage <= 0,45), `flame` = [x, y] de la flamme du turbo, `dust` = réglages de la poussière (absent : nuage des voitures).
   moto: {
     label: 'Moto',
+    sound: { kind: 'engine', file: 'moteur_moto.wav', idle: 0.8, top: 1.9, gain: 0.55, cutoff: 4500 },
     wheels: ['wheel_f', 'wheel_r'],
     door: [0.62, 0.25], // le véhicule est relevé de 7 cm (tools/preparer_vehicules.js)
     decal: 0.3,
@@ -1281,24 +1295,30 @@ const carStyles = {
   },
   trottinette: {
     label: 'Trottinette',
+    sound: { kind: 'electric' },
     wheels: ['wheel_f', 'wheel_r'],
     door: null,
     lean: -0.25,
     flame: [0, 0.22],
     dust: { size: 0.09, rate: 0.35, back: 0.2, spread: 0.15, rise: 0.4, decay: 1.8 },
     rider: 'trottinette',
+    mirror: false,
   },
   // Créature : un T-Rex animé (squelette de 72 os, tools/preparer_trex.js), sans cavalier (`rider: null`).
   // `gait` : la course joue à `speed` m/s pour une vitesse de lecture de 1, bornée par [min, max] (au-delà, les pattes glissent : une foulée à 8 par seconde n'est plus lisible) ;
-  // `roar` : l'extrait du rugissement joué pendant une crevaison, de `from` à `to` secondes du clip, à la vitesse `rate` (le clip entier dure 9 s, une crevaison 1 à 5 s).
+  // `roar` : l'extrait du rugissement joué pendant une crevaison, de `from` à `to` secondes du clip, à la vitesse `rate` (le clip entier dure 9 s, une crevaison 1 à 5 s) ;
+  // `mouth` : la mâchoire de la course s'ouvre de `from` à `to` secondes du clip, les souffles y sont calés ; le rugissement part 0,2 s après le passage à l'état `roar`, quand elle s'ouvre ;
+  // `steps` : les appuis de pied de la course tombent à `from` puis toutes les `every` secondes du clip, un bruit de pas à chacun.
   trex: {
     label: 'T-Rex',
-    creature: { saddle: 'bn_Spine2', tailZ: -2.6, nameY: 3.7, gait: { speed: 6, min: 0.3, max: 3.5 }, runFrom: 1.5, roar: { from: 2, to: 6, rate: 2 }, fade: 0.25 },
+    sound: { kind: 'creature' },
+    creature: { saddle: 'bn_Spine2', tailZ: -2.6, nameY: 3.7, gait: { speed: 6, min: 0.3, max: 3.5 }, runFrom: 1.5, mouth: { from: 3.45, to: 5.37 }, steps: { from: 0.133, every: 0.6667 }, roar: { from: 2, to: 6, rate: 2 }, fade: 0.25 },
     wheels: [],
     door: null,
     lean: -0.3,
     dust: { size: 0.14, rate: 0.5, back: 0.6, spread: 0.5, rise: 0.5, decay: 1.8 },
     rider: null,
+    mirror: false,
   },
 };
 
@@ -2081,14 +2101,15 @@ function punctureMessage(focus) {
   return `CREVAISON — attendu « ${keyLabel(race.text[focus.typed])} », tapé « ${keyLabel(focus.mistake)} » — ${lock}`;
 }
 
+const countdownLoudness = 0.35;
 let announcedSecond = null;
 
 function announceCountdown() {
   const second = Math.ceil(race.countdown);
   if (second === announcedSecond) return;
   announcedSecond = second;
-  if (second >= 1 && second <= 3) playTone(440, 0.15);
-  else if (second === 0) playTone(880, 0.5);
+  if (second >= 1 && second <= 3) playTone(440, 0.15, 0, countdownLoudness);
+  else if (second === 0) playTone(880, 0.5, 0, countdownLoudness);
 }
 
 function setBanner(text) {
@@ -2250,33 +2271,244 @@ function updateLobby() {
 
 let sound;
 
+const resumeSound = () => { if (sound?.context.state === 'suspended') sound.context.resume(); };
+addEventListener('pointerdown', resumeSound);
+
+function loadSound(context, file) {
+  return fetch(`assets/sounds/${file}`).then((response) => response.arrayBuffer()).then((data) => context.decodeAudioData(data)).catch(() => null);
+}
+
 function startEngineSound() {
   const context = new AudioContext();
   const master = context.createGain();
-  const volume = context.createGain();
-  const filter = context.createBiquadFilter();
-  filter.type = 'lowpass';
-  volume.gain.value = 0;
-  filter.connect(volume).connect(master).connect(context.destination);
-  const voices = [['sawtooth', 1, 0.5], ['triangle', 2, 0.35], ['square', 0.5, 0.15]].map(([type, ratio, level]) => {
-    const oscillator = context.createOscillator();
-    const gain = context.createGain();
-    oscillator.type = type;
-    gain.gain.value = level;
-    oscillator.connect(gain).connect(filter);
-    oscillator.start();
-    return { oscillator, ratio };
-  });
-  sound = { context, master, volume, filter, voices };
+  master.connect(context.createDynamicsCompressor()).connect(context.destination);
+  const noise = context.createBuffer(1, context.sampleRate, context.sampleRate);
+  for (let i = 0, samples = noise.getChannelData(0); i < samples.length; i++) samples[i] = Math.random() * 2 - 1;
+  sound = { context, master, noise, roar: null, engines: {}, breaths: [], steps: [] };
+  loadSound(context, 'trex_rugissement.mp3').then((buffer) => { sound.roar = buffer; });
+  for (const file of new Set(Object.values(carStyles).map((style) => style.sound.file).filter(Boolean))) loadSound(context, file).then((buffer) => { sound.engines[file] = buffer; });
+  Promise.all([1, 2].map((i) => loadSound(context, `trex_pas_${i}.mp3`))).then((buffers) => { sound.steps = buffers.filter(Boolean); });
+  Promise.all([1, 2, 3, 4].map((i) => loadSound(context, `trex_souffle_${i}.mp3`))).then((buffers) => { sound.breaths = buffers.filter(Boolean); });
 }
 
-function tuneEngineSound(speed, turbo) {
-  const { context, volume, filter, voices } = sound;
-  const revs = Math.min(speed / maxSpeed, 1);
-  const pitch = 45 + 110 * revs + 12 * turbo;
-  for (const { oscillator, ratio } of voices) oscillator.frequency.setTargetAtTime(pitch * ratio, context.currentTime, 0.08);
-  filter.frequency.setTargetAtTime(250 + 1100 * revs, context.currentTime, 0.08);
-  volume.gain.setTargetAtTime(0.02 + 0.045 * revs, context.currentTime, 0.1);
+function loopSource(buffer) {
+  const source = sound.context.createBufferSource();
+  source.buffer = buffer;
+  source.loop = true;
+  return source;
+}
+
+let stepIndex = 0;
+function playStep(out, loudness) {
+  const { context, steps } = sound;
+  if (!steps.length) return;
+  const source = context.createBufferSource();
+  const gain = context.createGain();
+  source.buffer = steps[stepIndex++ % steps.length];
+  gain.gain.value = loudness;
+  source.connect(gain).connect(out);
+  source.start();
+}
+
+const referenceCharsPerSecond = 5; // 60 mots/min, à 5 caractères le mot
+const speedRatio = (car) => Math.min(car.speed / ((referenceCharsPerSecond * track.length) / race.text.length), 1);
+const gearCount = 5;
+const gearFloor = 0.35;
+const gearRevs = (ratio) => {
+  const gear = Math.min(Math.floor(ratio * gearCount), gearCount - 1);
+  const within = ratio * gearCount - gear;
+  return gear === 0 ? within : gearFloor + (1 - gearFloor) * within;
+};
+const revSmoothing = 0.06;
+const idleGain = 0.6;
+const idleCutoff = 1200;
+const blipGap = [0.4, 1.2];
+const blipLength = 0.25;
+const blipRevs = 0.7;
+const holdRevs = 0.8;
+const launchRevs = 0.95;
+const launchLength = 1;
+const soundScale = 2;
+
+// Chaque genre monte ses nœuds sur `out` et rend ses sources (à arrêter) et son `update(car, view, dt)` appelé à chaque image.
+const voiceKinds = {
+  engine({ file, idle, top, gain, cutoff }, out) {
+    const { context } = sound;
+    const filter = context.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.connect(out);
+    let nextBlip = context.currentTime + Math.random() * blipGap[1];
+    let blipEnd = 0;
+    let launchEnd = 0;
+    const source = loopSource(sound.engines[file]);
+    source.connect(filter);
+    source.start();
+    return {
+      sources: [source],
+      update(car) {
+        const now = context.currentTime;
+        const counting = race.countdown > 0 && race.countdown < Infinity;
+        if (counting) {
+          if (now >= nextBlip) {
+            blipEnd = now + blipLength;
+            nextBlip = blipEnd + blipGap[0] + Math.random() * (blipGap[1] - blipGap[0]);
+          }
+          launchEnd = now + launchLength;
+        }
+        const target = counting ? (race.countdown <= 1 ? holdRevs : now < blipEnd ? blipRevs : 0) : now < launchEnd ? launchRevs : gearRevs(speedRatio(car));
+        const revs = Math.max(target, 0);
+        const rate = idle + (top - idle) * revs + 0.1 * turboLevel(car);
+        source.playbackRate.setTargetAtTime(rate, now, revSmoothing);
+        filter.frequency.setTargetAtTime(idleCutoff + (cutoff - idleCutoff) * revs, now, revSmoothing);
+        out.gain.setTargetAtTime(gain * (idleGain + (1 - idleGain) * revs), now, revSmoothing);
+      },
+    };
+  },
+  electric(style, out) {
+    const { context } = sound;
+    const whine = context.createGain();
+    const rumble = context.createGain();
+    const lowpass = context.createBiquadFilter();
+    lowpass.type = 'lowpass';
+    lowpass.frequency.value = 600;
+    whine.connect(out);
+    rumble.connect(out);
+    const tones = [['sine', 1], ['triangle', 2]].map(([type, ratio]) => {
+      const oscillator = context.createOscillator();
+      oscillator.type = type;
+      oscillator.connect(whine);
+      oscillator.start();
+      return { oscillator, ratio };
+    });
+    const noise = loopSource(sound.noise);
+    noise.connect(lowpass).connect(rumble);
+    noise.start();
+    out.gain.value = 1;
+    return {
+      sources: [...tones.map(({ oscillator }) => oscillator), noise],
+      update(car) {
+        const counting = race.countdown > 0 && race.countdown < Infinity;
+        const revs = counting ? (race.countdown <= 1 ? 1 - race.countdown : 0) : speedRatio(car);
+        for (const { oscillator, ratio } of tones) oscillator.frequency.setTargetAtTime((300 + 1100 * revs) * ratio, context.currentTime, 0.08);
+        whine.gain.setTargetAtTime(soundScale * (0.003 + 0.02 * revs), context.currentTime, 0.1);
+        rumble.gain.setTargetAtTime(soundScale * 0.15 * revs, context.currentTime, 0.1);
+      },
+    };
+  },
+  creature(style, out) {
+    const { context } = sound;
+    let breath = null;
+    let previous = null;
+    let lastState = null;
+    const stopBreath = () => {
+      if (!breath) return;
+      breath.gain.gain.setTargetAtTime(0, context.currentTime, 0.03);
+      breath.source.stop(context.currentTime + 0.15);
+      breath = null;
+    };
+    out.gain.value = 1;
+    return {
+      sources: [],
+      update(car, view) {
+        const state = view?.creature?.state;
+        const run = state === 'run' ? view.creature.actions.run : null;
+        if (state !== 'run') {
+          stopBreath();
+          previous = null;
+        } else {
+          const { from, to } = view.creatureStyle.mouth;
+          const duration = run.getClip().duration;
+          const time = run.time % duration;
+          if (previous !== null) {
+            const { from: first, every } = view.creatureStyle.steps;
+            const count = (t) => (t < first ? 0 : Math.floor((t - first) / every) + 1); // appuis déjà passés à l'instant t
+            const crossed = count(time) - count(previous) + (time < previous ? count(duration) : 0);
+            for (let i = 0; i < crossed; i++) playStep(out, 0.3 + 0.5 * speedRatio(car));
+          }
+          if (previous !== null && previous < from && time >= from && !breath && sound.breaths.length) {
+            const now = context.currentTime;
+            const end = now + (to - from) / run.timeScale;
+            const source = context.createBufferSource();
+            const gain = context.createGain();
+            source.buffer = sound.breaths[Math.floor(Math.random() * sound.breaths.length)];
+            gain.gain.setValueAtTime(1, Math.max(now, end - 0.15));
+            gain.gain.linearRampToValueAtTime(0, end);
+            source.connect(gain).connect(out);
+            source.start();
+            source.stop(end);
+            breath = { source, gain };
+            source.onended = () => { if (breath?.source === source) breath = null; };
+          }
+          previous = time;
+        }
+        if (state === 'roar' && lastState !== 'roar' && sound.roar) {
+          const source = context.createBufferSource();
+          const gain = context.createGain();
+          source.buffer = sound.roar;
+          gain.gain.value = 0.8;
+          source.connect(gain).connect(out);
+          source.start(context.currentTime + 0.2);
+        }
+        lastState = state;
+      },
+    };
+  },
+};
+
+// Une voix par vue de course, montée à la première image où le son est prêt, éteinte avec la vue.
+function makeVoice(view) {
+  const style = carStyles[view.car.model]?.sound;
+  if (!style || (style.kind === 'engine' && !sound.engines[style.file])) return null;
+  const { context } = sound;
+  const out = context.createGain();
+  const panner = context.createPanner();
+  Object.assign(panner, { panningModel: 'equalpower', distanceModel: 'inverse', refDistance: 14, rolloffFactor: 1.3, maxDistance: 250 });
+  const point = emitterPoint(view);
+  panner.positionX.value = point.x;
+  panner.positionY.value = point.y;
+  panner.positionZ.value = point.z;
+  out.gain.value = 0;
+  out.connect(panner).connect(sound.master);
+  return { out, panner, ...voiceKinds[style.kind](style, out) };
+}
+
+function removeCarView(view) {
+  scene.remove(view.mesh);
+  const voice = view.voice;
+  if (!voice) return;
+  voice.out.gain.setTargetAtTime(0, sound.context.currentTime, 0.05);
+  setTimeout(() => {
+    for (const source of voice.sources) source.stop();
+    voice.out.disconnect();
+    voice.panner.disconnect();
+  }, 250);
+}
+
+const soundPoint = new THREE.Vector3();
+const listenerUp = new THREE.Vector3();
+
+function emitterPoint(view) {
+  return soundPoint.copy(view.mesh.position).setY(view.mesh.position.y + 0.8);
+}
+
+// dette: pas de repli setPosition/setOrientation si les AudioParam du panner manquent | reprise: un navigateur cible sans positionX
+function glide(params, vector) {
+  params.forEach((param, i) => param.setTargetAtTime(vector.getComponent(i), sound.context.currentTime, 0.03));
+}
+
+function updateListener() {
+  const { listener } = sound.context;
+  glide([listener.positionX, listener.positionY, listener.positionZ], camera.position);
+  glide([listener.forwardX, listener.forwardY, listener.forwardZ], camera.getWorldDirection(soundPoint));
+  glide([listener.upX, listener.upY, listener.upZ], listenerUp.set(0, 1, 0).applyQuaternion(camera.quaternion));
+}
+
+function updateVehicleSound(view, dt) {
+  view.voice ??= makeVoice(view);
+  if (!view.voice) return;
+  view.voice.update(view.car, view, dt);
+  const { positionX, positionY, positionZ } = view.voice.panner;
+  glide([positionX, positionY, positionZ], emitterPoint(view));
 }
 
 function playTone(frequency, duration, delay = 0, loudness = 0.2) {
@@ -2320,7 +2552,7 @@ function launchConfetti() {
 }
 
 function adoptRace(remote) {
-  for (const view of carViews) scene.remove(view.mesh);
+  for (const view of carViews) removeCarView(view);
   race = { text: remote.text, startAt: remote.startAt, punctureSeconds: remote.racePunctureSeconds, countdown: Infinity, time: 0, cars: remote.cars.map(createCar) };
   carViews = race.cars.map(buildCarView);
   feedback = { level: 0, place: null, placeAt: 0 };
@@ -2409,7 +2641,7 @@ element('hostMaps').addEventListener('click', (event) => {
   button.blur();
 });
 function resetRace() {
-  for (const view of carViews) scene.remove(view.mesh);
+  for (const view of carViews) removeCarView(view);
   carViews = [];
   element('confetti').innerHTML = '';
   race = { text: '', startAt: 0, countdown: Infinity, time: 0, cars: [] };
@@ -2494,6 +2726,7 @@ function pressEscape() {
 }
 
 addEventListener('keydown', (event) => {
+  resumeSound();
   if (!event.isTrusted) return;
   if (event.target.closest?.('input, textarea, select, [contenteditable]')) return;
   if (event.code === 'Escape' && events) return event.repeat ? undefined : pressEscape();
@@ -2512,7 +2745,7 @@ addEventListener('keydown', (event) => {
   const outcome = typeCharacter(race, car, event.key);
   if (outcome !== 'locked') pendingKeys.push([event.key, Math.round(performance.timeOrigin + event.timeStamp) + clockOffset]);
   if (car.finished) sendKeys();
-  if (outcome === 'puncture') playPunctureSound();
+  if (outcome === 'puncture' && !carStyles[car.model]?.creature) playPunctureSound();
   if (outcome === 'hit') playTone(660 + 110 * turboLevel(car), 0.04, 0, 0.05);
   if (outcome === 'hit' && car.finished) {
     [523, 659, 784, 1047].forEach((frequency, i) => playTone(frequency, 0.3, i * 0.12));
@@ -2572,12 +2805,16 @@ renderer.setAnimationLoop(() => {
   if (raceExists) updateHud(focus);
   else updateLobby();
   updateHostControls(Boolean(ownId) && (!raceExists || focus.finished), raceExists);
-  if (sound) tuneEngineSound(focus.speed, turboLevel(focus));
+  if (sound) {
+    updateListener();
+    for (const view of carViews) updateVehicleSound(view, dt);
+  }
   updateSpectators(dt);
   renderer.shadowMap.needsUpdate = true;
   composer.render();
-  element('mirrorFrame').hidden = !raceExists || spectating;
-  if (raceExists && !spectating) renderMirror(focus);
+  const showMirror = raceExists && !spectating && carStyles[focus.model]?.mirror !== false;
+  element('mirrorFrame').hidden = !showMirror;
+  if (showMirror) renderMirror(focus);
 });
 </script>
 </body>

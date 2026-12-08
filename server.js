@@ -261,7 +261,7 @@ function readJson(request) {
 }
 
 const staticDirs = { '/assets/': path.join(__dirname, 'assets'), '/vendor/': path.join(__dirname, 'vendor') };
-const assetTypes = { '.jpg': 'image/jpeg', '.png': 'image/png', '.hdr': 'application/octet-stream', '.glb': 'model/gltf-binary', '.js': 'text/javascript; charset=utf-8', '.woff2': 'font/woff2', '.webp': 'image/webp', '.json': 'application/json' };
+const assetTypes = { '.jpg': 'image/jpeg', '.png': 'image/png', '.hdr': 'application/octet-stream', '.glb': 'model/gltf-binary', '.js': 'text/javascript; charset=utf-8', '.woff2': 'font/woff2', '.webp': 'image/webp', '.json': 'application/json', '.mp3': 'audio/mpeg', '.wav': 'audio/wav' };
 // Formats déjà compressés (jpg, png, webp, woff2) absents de cette liste : on ne les recompresse pas.
 const gzipTypes = new Set(['.js', '.json', '.glb', '.hdr']);
 const staticCacheControl = 'no-cache'; // le navigateur garde le fichier mais revalide à chaque chargement (ETag, 304) : une mise à jour du jeu n'est jamais masquée par un cache périmé
