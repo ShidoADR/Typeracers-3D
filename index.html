@@ -2064,7 +2064,7 @@ const chooseKeyboardLayout = (layout) => {
 
 function speedChartSvg(curve, endTime, punctureTimes) {
   const width = 520, height = 150, left = 34, right = 8, top = 8, bottom = 20;
-  const maxSpeed = Math.max(20, Math.ceil(curve.peak / 20) * 20);
+  const maxSpeed = Math.max(40, Math.ceil(curve.peak / 40) * 40);
   const duration = Math.max(endTime, 1);
   const x = (t) => left + ((width - left - right) * t) / duration;
   const y = (wpm) => height - bottom - ((height - top - bottom) * wpm) / maxSpeed;
