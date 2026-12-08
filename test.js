@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { server, corpus: liveCorpus, drawRaceText, looksInhuman, replayKey } = require('./server');
-const { normalizeKey, matchesKey, normalizeCustomText, customTextMin, customTextMax } = require('./typing');
+const { punctureDuration, normalizeKey, matchesKey, normalizeCustomText, customTextMin, customTextMax } = require('./typing');
 const { layoutFromKeyQ, keyFor, missedKeys, speedCurve, slowestWords } = require('./stats');
 
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -72,6 +72,24 @@ function checkServerReplay() {
   assert(car.finished && car.typed === 3 && car.finishTime === 2.5, 'temps = heure serveur de la dernière frappe − départ');
 }
 
+function checkCatchUpMode() {
+  const makeRace = (mode, max, typed) => ({ text: 'abcdefghij', startAt: 1000, punctureSeconds: max, punctureMode: mode, cars: typed.map((count) => ({ typed: count, punctures: 0, penaltyUntil: 0, finished: false, finishTime: 0, unranked: false })) });
+  const five = makeRace('rattrapage', 5, [8, 6, 4, 2, 0]);
+  assert.deepEqual(five.cars.map((car) => punctureDuration(five, car)), [5, 3.8, 2.5, 1.3, 0], 'rattrapage : linéaire du premier au dernier, au dixième');
+  const solo = makeRace('rattrapage', 3, [0]);
+  assert.equal(punctureDuration(solo, solo.cars[0]), 3, 'seul en course : durée max');
+  const fixed = makeRace('fixe', 3, [8, 0]);
+  assert.deepEqual(fixed.cars.map((car) => punctureDuration(fixed, car)), [3, 3], 'mode fixe inchangé');
+  const racing = makeRace('rattrapage', 2, [5, 1]);
+  const [leader, last] = racing.cars;
+  replayKey(racing, leader, '#', 1500);
+  assert.equal(leader.penaltyUntil, 3500, 'le premier prend la durée max');
+  replayKey(racing, last, '#', 1500);
+  assert.deepEqual([last.punctures, last.penaltyUntil], [1, 1500], 'le dernier : faute comptée, aucun blocage');
+  replayKey(racing, last, 'b', 1600);
+  assert.equal(last.typed, 2, 'le dernier retape tout de suite');
+}
+
 function checkPlausibility() {
   const at = (count, interval, jitter = 0) => Array.from({ length: count }, (_, i) => Math.round(i * interval + (i % 2) * jitter));
   assert(looksInhuman(at(60, 40)), '25 frappes/s soutenues : non classé');
@@ -129,6 +147,13 @@ async function checkNetworkRace() {
   await post('/settings', { token: ana.token, punctureSeconds: 3 });
   await post('/settings', { token: ana.token, punctureSeconds: 999 });
   assert.equal((await get(`/state?room=${ana.roomId}`)).punctureSeconds, 3, 'durée de crevaison réglable, valeurs hors liste refusées');
+  assert.equal((await get(`/state?room=${ana.roomId}`)).punctureMode, 'fixe', 'mode de crevaison fixe par défaut');
+  assert.equal((await post('/settings', { token: bao.token, punctureMode: 'rattrapage' })).status, 409, 'un invité ne change pas le mode');
+  await post('/settings', { token: ana.token, punctureMode: 'rattrapage' });
+  assert.equal((await get(`/state?room=${ana.roomId}`)).punctureMode, 'rattrapage', 'l’hôte choisit le rattrapage');
+  await post('/settings', { token: ana.token, punctureMode: 'nimporte' });
+  assert.equal((await get(`/state?room=${ana.roomId}`)).punctureMode, 'rattrapage', 'mode hors liste refusé');
+  await post('/settings', { token: ana.token, punctureMode: 'fixe' });
   assert.equal((await get(`/state?room=${ana.roomId}`)).map, 'foret', 'la carte par défaut est la forêt');
   await post('/settings', { token: ana.token, map: 'desert' });
   await post('/settings', { token: ana.token, map: 'lune' });
@@ -317,6 +342,7 @@ checkPunctureRule()
   .then(checkKeyNormalization)
   .then(checkCustomTextRules)
   .then(checkServerReplay)
+  .then(checkCatchUpMode)
   .then(checkPlausibility)
   .then(checkTexts)
   .then(checkNetworkRace)

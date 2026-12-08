@@ -5,7 +5,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const zlib = require('node:zlib');
 const { promisify } = require('node:util');
-const { typeCharacter, normalizeCustomText, customTextMin, customTextMax } = require('./typing');
+const { typeCharacter, punctureDuration, normalizeCustomText, customTextMin, customTextMax } = require('./typing');
 
 const port = Number(process.env.PORT) || 7824;
 const maxPlayers = 12;
@@ -13,6 +13,7 @@ const minimumCars = 5;
 const countdownMs = 5000;
 const tickMs = 100;
 const punctureChoices = [1, 2, 3, 5];
+const punctureModes = ['fixe', 'rattrapage'];
 const abandonedRaceMs = 5 * 60 * 1000;
 const latencyGraceMs = 300;
 const rateWindowMs = 2000;
@@ -81,10 +82,12 @@ function snapshot(room) {
     botsEnabled: room.botsEnabled,
     map: room.map,
     punctureSeconds: room.punctureSeconds,
+    punctureMode: room.punctureMode,
     textTheme: room.textTheme,
     customLength: room.customText.length,
     polesCount: corpus.poles.length,
     racePunctureSeconds: race ? race.punctureSeconds : 0,
+    racePunctureMode: race ? race.punctureMode : 'fixe',
     players: [...room.members.values()].map(({ id, name, color, model }) => ({ id, name, color, model })),
     text: race ? race.text : '',
     startAt: race ? race.startAt : 0,
@@ -120,9 +123,10 @@ function createRace(room) {
     text: room.textTheme === 'perso' ? room.customText : drawRaceText(room.textTheme),
     startAt: Date.now() + countdownMs,
     punctureSeconds: room.punctureSeconds,
+    punctureMode: room.punctureMode,
     cars: drivers.map((driver, i) => ({
       ...driver, lane: (i - (drivers.length - 1) / 2) * laneSpacing,
-      typed: 0, punctures: 0, penaltyUntil: 0, finished: false, finishTime: 0, unranked: false,
+      typed: 0, punctures: 0, penaltyUntil: 0, penaltySpan: 0, finished: false, finishTime: 0, unranked: false,
       watch: { received: 0, times: [] },
     })),
   };
@@ -154,7 +158,8 @@ function botTypes(race, bot, now) {
   while (bot.keystrokeBudget >= 1 && !bot.finished) {
     bot.keystrokeBudget--;
     if (Math.random() < bot.errorRate) {
-      bot.penaltyUntil = now + race.punctureSeconds * 1000;
+      bot.penaltySpan = punctureDuration(race, bot);
+      bot.penaltyUntil = now + bot.penaltySpan * 1000;
       bot.punctures++;
       bot.keystrokeBudget = 0;
     } else if (++bot.typed === race.text.length) {
@@ -186,7 +191,7 @@ function replayKey(race, car, character, now) {
   race.countdown = (race.startAt - now) / 1000;
   race.time = Math.max(0, -race.countdown);
   car.penalty = Math.max(0, (car.penaltyUntil - latencyGraceMs - now) / 1000);
-  if (typeCharacter(race, car, character) === 'puncture') car.penaltyUntil = now + race.punctureSeconds * 1000;
+  if (typeCharacter(race, car, character) === 'puncture') car.penaltyUntil = now + car.penalty * 1000;
 }
 
 function recordKeys(player, report) {
@@ -209,7 +214,7 @@ function recordKeys(player, report) {
 
 function findOrCreateRoom(requested, map, theme) {
   if (requested !== 'new' && requested !== 'solo') return rooms.get(requested);
-  const room = { id: crypto.randomBytes(3).toString('hex'), solo: requested === 'solo', members: new Map(), race: null, botsEnabled: true, punctureSeconds: 2, textTheme: themeAvailable(theme) ? theme : 'tous', customText: '', map: mapNames.includes(map) ? map : 'foret' };
+  const room = { id: crypto.randomBytes(3).toString('hex'), solo: requested === 'solo', members: new Map(), race: null, botsEnabled: true, punctureSeconds: 2, punctureMode: 'fixe', textTheme: themeAvailable(theme) ? theme : 'tous', customText: '', map: mapNames.includes(map) ? map : 'foret' };
   rooms.set(room.id, room);
   return room;
 }
@@ -319,7 +324,7 @@ const server = http.createServer(async (request, response) => {
     if (allowed) startRace(player.room);
     response.writeHead(allowed ? 204 : 409).end();
   } else if (request.method === 'POST' && url.pathname === '/settings') {
-    const { token, botsEnabled, punctureSeconds, map, textTheme, customText } = await readJson(request);
+    const { token, botsEnabled, punctureSeconds, punctureMode, map, textTheme, customText } = await readJson(request);
     const player = players.get(token);
     const allowed = Boolean(player) && player.id === hostId(player.room);
     const custom = customText === undefined ? undefined : normalizeCustomText(customText);
@@ -331,6 +336,7 @@ const server = http.createServer(async (request, response) => {
       if (custom !== undefined) player.room.customText = custom;
       if (typeof botsEnabled === 'boolean') player.room.botsEnabled = botsEnabled;
       if (punctureChoices.includes(punctureSeconds)) player.room.punctureSeconds = punctureSeconds;
+      if (punctureModes.includes(punctureMode)) player.room.punctureMode = punctureMode;
       if (mapNames.includes(map)) player.room.map = map;
       if (themeAvailable(textTheme)) player.room.textTheme = textTheme;
       const { room } = player;

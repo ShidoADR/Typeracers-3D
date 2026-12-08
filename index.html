@@ -505,7 +505,7 @@ function placeOnTrack(car) {
 }
 
 function createCar(driver) {
-  const car = { typed: 0, punctures: 0, penaltyUntil: 0, finished: false, finishTime: 0, ...driver, penalty: 0, distance: 0, speed: 0, streak: 0, mistake: '' };
+  const car = { typed: 0, punctures: 0, penaltyUntil: 0, finished: false, finishTime: 0, ...driver, penalty: 0, penaltySpan: 0, distance: 0, speed: 0, streak: 0, mistake: '' };
   placeOnTrack(car);
   return car;
 }
@@ -529,14 +529,6 @@ function stepRace(race, now, dt, ownId) {
   }
 }
 
-function ranking(race) {
-  return [...race.cars].sort((a, b) => {
-    if (a.unranked !== b.unranked) return a.unranked ? 1 : -1;
-    if (a.finished && b.finished) return a.finishTime - b.finishTime;
-    if (a.finished !== b.finished) return a.finished ? -1 : 1;
-    return b.typed - a.typed || b.distance - a.distance;
-  });
-}
 </script>
 
 <script type="module">
@@ -1926,7 +1918,7 @@ function updateCamera(car, dt, snap, drone) {
   const sinHeading = Math.sin(car.heading) * lookAhead;
   const cosHeading = Math.cos(car.heading) * lookAhead;
   const y = terrainHeight(car.x, car.z);
-  const shake = !drone && car.penalty > race.punctureSeconds - 0.4 ? (Math.random() - 0.5) * 0.5 : 0;
+  const shake = !drone && car.penalty > (car.penaltySpan || race.punctureSeconds) - 0.4 ? (Math.random() - 0.5) * 0.5 : 0;
   const backHeading = drone ? car.heading + Math.sin(race.time * 0.2) * 0.6 : car.heading;
   const backDistance = drone ? 24 : 10;
   cameraGoal.set(car.x - Math.sin(backHeading) * backDistance, y + (drone ? 34 : 4.4), car.z - Math.cos(backHeading) * backDistance);
@@ -2119,6 +2111,7 @@ let lobbyPlayers = [];
 let hostId = null;
 let botsEnabled = true;
 let punctureSeconds = 2;
+let punctureMode = 'fixe';
 let textTheme = 'tous';
 let polesCount = 0;
 let customLength = 0;
@@ -2377,7 +2370,7 @@ function updateTypingPanel(focus, spectating) {
   element('remainingText').textContent = text.slice(Math.max(wordEnd, focus.typed + 1));
   element('typingProgress').firstElementChild.style.width = `${(100 * focus.typed) / text.length}%`;
   element('typingLabel').textContent = focus.typed >= text.length * 0.85 ? 'SPRINT FINAL' : 'TAPEZ LE TEXTE';
-  element('typingCount').textContent = `${focus.typed} / ${text.length} · CREVAISON ${race.punctureSeconds} s`;
+  element('typingCount').textContent = `${focus.typed} / ${text.length} · ${race.punctureMode === 'rattrapage' ? `CREVAISON RATTRAPAGE ≤ ${race.punctureSeconds} s` : `CREVAISON ${race.punctureSeconds} s`}`;
   element('typing').classList.toggle('punctured', punctured);
   element('penalty').hidden = !punctured && !spectating;
   element('penalty').classList.toggle('spectating', !punctured);
@@ -2762,7 +2755,7 @@ function launchConfetti() {
 
 function adoptRace(remote) {
   for (const view of carViews) removeCarView(view);
-  race = { text: remote.text, startAt: remote.startAt, punctureSeconds: remote.racePunctureSeconds, countdown: Infinity, time: 0, cars: remote.cars.map(createCar) };
+  race = { text: remote.text, startAt: remote.startAt, punctureSeconds: remote.racePunctureSeconds, punctureMode: remote.racePunctureMode, countdown: Infinity, time: 0, cars: remote.cars.map(createCar) };
   carViews = race.cars.map(buildCarView);
   feedback = { level: 0, place: null, placeAt: 0 };
   element('confetti').innerHTML = '';
@@ -2778,17 +2771,18 @@ function applySnapshot(remote) {
   hostId = remote.hostId;
   botsEnabled = remote.botsEnabled;
   punctureSeconds = remote.punctureSeconds;
+  punctureMode = remote.punctureMode;
   textTheme = remote.textTheme;
   polesCount = remote.polesCount;
   customLength = remote.customLength;
   applyMap(remote.map);
   if (remote.startAt !== race.startAt) adoptRace(remote);
-  for (const { id, typed, punctures, penaltyUntil, finished, finishTime, unranked } of remote.cars) {
+  for (const { id, typed, punctures, penaltyUntil, penaltySpan, finished, finishTime, unranked } of remote.cars) {
     const car = race.cars.find((candidate) => candidate.id === id);
     if (!car) continue;
     if (id !== ownId) {
       const streak = punctures > car.punctures ? 0 : car.streak + Math.max(0, typed - car.typed);
-      Object.assign(car, { typed, punctures, penaltyUntil, finished, finishTime, streak, unranked });
+      Object.assign(car, { typed, punctures, penaltyUntil, penaltySpan, finished, finishTime, streak, unranked });
     } else {
       car.unranked = unranked;
       if (finished) car.finishTime = finishTime;
