@@ -2448,7 +2448,10 @@ function updateHostControls(visible, raceExists) {
   element('customInfo').textContent = `Texte personnalisé (${customLength} caractères)`;
   const noText = textTheme === 'perso' && customLength < customTextMin;
   element('startButton').disabled = noText;
-  for (const button of element('difficulty').querySelectorAll('button[data-seconds]')) markSelected(button, Number(button.dataset.seconds) === punctureSeconds);
+  for (const button of element('difficulty').querySelectorAll('button[data-seconds]')) {
+    markSelected(button, Number(button.dataset.seconds) === punctureSeconds);
+    button.hidden = punctureMode === 'rattrapage';
+  }
   for (const button of element('punctureModes').querySelectorAll('button')) markSelected(button, button.dataset.mode === punctureMode);
   element('punctureHint').hidden = punctureMode !== 'rattrapage';
   element('punctureHint').textContent = `1er : ${catchUpMaxSeconds} s → dernier : 0 s`;
