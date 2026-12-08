@@ -434,6 +434,7 @@
 </script>
 
 <script src="/typing.js"></script>
+<script src="/stats.js"></script>
 <script id="simulation">
 const trackWidth = 16;
 const sidewalkEnd = trackWidth / 2 + 4.5;
@@ -2034,6 +2035,8 @@ let keysInFlight = false;
 let abandonTimer = null;
 let cameraNeedsSnap = true;
 let race = { text: '', startAt: 0, countdown: Infinity, time: 0, cars: [] };
+// Relevé du joueur pour le bilan : instant (s, temps de course) de chaque bonne frappe, et lettre attendue de chaque crevaison.
+let raceLog = { hitTimes: [], punctures: [] };
 let carViews = [];
 const skinColors = [0xff3b1f, 0x2f7bff, 0x2fd67b, 0xffd21a, 0xb04dff, 0x19d3da, 0xff5fa2, 0xf2f2f2, 0xff8c1a, 0x8cff1a, 0x1a3cff, 0x8b5a2b];
 const skin = { color: skinColors[0], model: 'rallye' };
@@ -2669,6 +2672,7 @@ function adoptRace(remote) {
   element('confetti').innerHTML = '';
   pendingKeys = [];
   sentKeys = 0;
+  raceLog = { hitTimes: [], punctures: [] };
   cameraNeedsSnap = true;
 }
 
@@ -2771,6 +2775,7 @@ function resetRace() {
   race = { text: '', startAt: 0, countdown: Infinity, time: 0, cars: [] };
   pendingKeys = [];
   sentKeys = 0;
+  raceLog = { hitTimes: [], punctures: [] };
   lobbyPlayers = [];
   hostId = null;
 }
@@ -2873,7 +2878,10 @@ addEventListener('keydown', (event) => {
   }
   if (!car || event.repeat || event.key.length !== 1 || event.ctrlKey || event.metaKey) return;
   event.preventDefault();
+  const expected = race.text[car.typed];
   const outcome = typeCharacter(race, car, event.key);
+  if (outcome === 'hit') raceLog.hitTimes.push(race.time);
+  if (outcome === 'puncture') raceLog.punctures.push({ expected, t: race.time });
   if (outcome !== 'locked') pendingKeys.push([event.key, Math.round(performance.timeOrigin + event.timeStamp) + clockOffset]);
   if (car.finished) sendKeys();
   if (outcome === 'puncture' && !carStyles[car.model]?.creature) playPunctureSound();

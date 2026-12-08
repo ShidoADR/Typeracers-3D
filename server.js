@@ -299,6 +299,9 @@ const server = http.createServer(async (request, response) => {
   } else if (request.method === 'GET' && url.pathname === '/typing.js') {
     response.writeHead(200, { 'Content-Type': assetTypes['.js'] });
     fs.createReadStream(path.join(__dirname, 'typing.js')).pipe(response);
+  } else if (request.method === 'GET' && url.pathname === '/stats.js') {
+    response.writeHead(200, { 'Content-Type': assetTypes['.js'] });
+    fs.createReadStream(path.join(__dirname, 'stats.js')).pipe(response);
   } else if ((request.method === 'GET' || request.method === 'HEAD') && staticPrefix) {
     const file = path.resolve(staticDirs[staticPrefix], url.pathname.slice(staticPrefix.length));
     const type = assetTypes[path.extname(file)];

@@ -4,6 +4,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { server, corpus: liveCorpus, drawRaceText, looksInhuman, replayKey } = require('./server');
 const { normalizeKey, matchesKey, normalizeCustomText, customTextMin, customTextMax } = require('./typing');
+const { layoutFromKeyQ, keyFor, missedKeys, speedCurve, slowestWords } = require('./stats');
 
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -293,7 +294,26 @@ async function checkTextTheme() {
   }
 }
 
+function checkStats() {
+  assert.deepEqual(['É', 'é', 'à', 'Ê', 'A', '2', '1', ' ', '\u2019', '#'].map((character) => keyFor(character, 'azerty')), ['é', 'é', 'à', 'e', 'a', 'é', '&', 'space', "'", 'other']);
+  assert.deepEqual(['É', 'é', 'à', 'Ê', 'A', '2', '1', ' ', '#'].map((character) => keyFor(character, 'qwerty')), ['e', 'e', 'a', 'e', 'a', '2', '1', 'space', 'other']);
+  assert.deepEqual([layoutFromKeyQ('a'), layoutFromKeyQ('q'), layoutFromKeyQ(undefined)], ['azerty', 'qwerty', 'qwerty']);
+  assert.deepEqual(missedKeys([...'eeéaz#'], 'qwerty').worst[0], ['e', 3]);
+  const missed = missedKeys([...'eeéaz#'], 'azerty');
+  assert.deepEqual(missed.worst[0], ['e', 2]);
+  assert.equal(missed.worst.length, 3);
+  assert.equal(missed.others, 1);
+  // 50 frappes régulières en 10 s : 60 mots/min partout, moyenne identique à typingSpeed.
+  const hits = Array.from({ length: 50 }, (_, i) => (i + 1) / 5);
+  const curve = speedCurve(hits, 10);
+  assert.equal(curve.average, 60);
+  assert.equal(curve.peak, 60);
+  assert.equal(curve.points.length, 20);
+  assert.deepEqual(slowestWords('un lent mot', [0, 0.1, 0.2, 0.3, 1, 1.5, 2, 2.1, 2.2, 2.3, 2.4], 1), [{ word: 'lent', msPerCharacter: 450 }]);
+}
+
 checkPunctureRule()
+  .then(checkStats)
   .then(checkKeyNormalization)
   .then(checkCustomTextRules)
   .then(checkServerReplay)
