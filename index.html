@@ -122,8 +122,33 @@
   #resultRows th { font-size: 15px; letter-spacing: 2px; color: var(--muted); padding-top: 12px; }
   #resultRows i { margin-right: 8px; }
   #resultRows tr.player { color: var(--accent); background: rgba(255, 122, 26, .14); }
-  #results { z-index: 1; justify-content: flex-start; padding-top: clamp(24px, 12vh, 110px); }
-  #results h1 { font-size: clamp(40px, 7vw, 84px); }
+  #results { z-index: 1; justify-content: flex-start; }
+  #results { padding-top: clamp(12px, 4vh, 48px); gap: 10px; }
+  #results h1 { font-size: clamp(36px, 8vh, 72px); }
+  #resultBody { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: center; gap: 16px; max-width: 100%; padding: 0 12px; }
+  #debrief { width: 520px; max-width: 100%; padding: 10px 16px 12px; background: var(--glass); backdrop-filter: blur(10px); border-radius: var(--radius); text-align: left; font-size: 16px; }
+  #debrief h3 { font-size: 15px; letter-spacing: 2px; color: var(--muted); font-weight: 700; margin-bottom: 4px; }
+  #debrief section + section { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
+  #debrief .head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+  #debrief .figures { font-size: 16px; font-weight: 700; color: var(--muted); font-variant-numeric: tabular-nums; }
+  #debrief .figures b { color: var(--accent); }
+  #debrief svg { display: block; width: 100%; height: auto; }
+  #debrief svg text { fill: var(--muted); font: 600 11px var(--display); }
+  #debrief .layoutChoice { display: flex; }
+  #debrief .layoutChoice button { padding: 2px 10px; border: 1px solid var(--line); background: rgba(255, 255, 255, .08); font-size: 13px; font-weight: 700; letter-spacing: .08em; cursor: pointer; border-radius: 0; }
+  #debrief .layoutChoice button + button { border-left: 0; }
+  #debrief .layoutChoice button:first-child { border-radius: var(--radius) 0 0 var(--radius); }
+  #debrief .layoutChoice button:last-child { border-radius: 0 var(--radius) var(--radius) 0; }
+  #debrief .layoutChoice button.selected { background: rgba(255, 122, 26, .2); box-shadow: 0 0 0 1px var(--accent); position: relative; z-index: 1; }
+  #debrief .keyboard { display: flex; flex-direction: column; align-items: center; gap: 3px; margin: 4px 0; }
+  #debrief .keyboard div { display: flex; gap: 3px; }
+  #debrief .keyboard span { width: 28px; height: 24px; display: flex; align-items: center; justify-content: center; border-radius: 4px; border: 1px solid var(--line); background: rgba(255, 255, 255, .06); font-size: 14px; font-weight: 700; text-transform: uppercase; }
+  #debrief .keyboard span.wide { width: 170px; font-size: 11px; letter-spacing: 2px; }
+  #debrief .missed { color: var(--muted); font-weight: 700; font-size: 15px; font-variant-numeric: tabular-nums; }
+  #debrief .missed b { color: #ff6b6b; text-transform: uppercase; }
+  #debrief .clean { padding: 14px 0; color: var(--good); font-weight: 700; font-size: 17px; }
+  #debrief ol { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 18px; font-weight: 700; }
+  #debrief ol small { color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; }
   #menu { flex-direction: row; align-items: stretch; justify-content: flex-start; gap: 0; background: none; text-align: left; }
   #menuPanel, #lobbyPanel { height: 100%; padding: clamp(14px, 3vh, 30px) clamp(20px, 2.2vw, 36px) clamp(10px, 2vh, 20px); background: var(--panel); backdrop-filter: blur(14px); border-right: 1px solid var(--line); font-weight: 500; }
   #menuPanel { display: flex; flex-direction: column; gap: clamp(8px, 2.2vh, 22px); width: clamp(440px, 38vw, 620px); }
@@ -394,7 +419,10 @@
 
 <div id="results" class="overlay" hidden>
   <h1 id="resultTitle"></h1>
-  <table id="resultRows"></table>
+  <div id="resultBody">
+    <table id="resultRows"></table>
+    <aside id="debrief" aria-label="Ton bilan"></aside>
+  </div>
   <div class="hint"><kbd>Échap</kbd> — retour au menu</div>
 </div>
 
@@ -2019,6 +2047,73 @@ function setHtmlIfChanged(target, html) {
   }
 }
 
+const keyboardLayoutStorageKey = 'keyboardLayout';
+const storedKeyboardLayout = () => { try { const saved = localStorage.getItem(keyboardLayoutStorageKey); return saved in layouts ? saved : null; } catch { return null; } };
+let keyboardLayout = storedKeyboardLayout() ?? 'qwerty';
+if (!storedKeyboardLayout()) {
+  navigator.keyboard?.getLayoutMap?.().then((map) => {
+    const detected = layoutFromKeyQ(map.get('KeyQ'));
+    if (!storedKeyboardLayout() && detected !== keyboardLayout) keyboardLayout = detected;
+  }).catch(() => {});
+}
+const chooseKeyboardLayout = (layout) => {
+  keyboardLayout = layout;
+  try { localStorage.setItem(keyboardLayoutStorageKey, layout); } catch {}
+  element('debrief').dataset.key = '';
+};
+
+function speedChartSvg(curve, endTime, punctureTimes) {
+  const width = 520, height = 150, left = 34, right = 8, top = 8, bottom = 20;
+  const maxSpeed = Math.max(20, Math.ceil(curve.peak / 20) * 20);
+  const duration = Math.max(endTime, 1);
+  const x = (t) => left + ((width - left - right) * t) / duration;
+  const y = (wpm) => height - bottom - ((height - top - bottom) * wpm) / maxSpeed;
+  const points = curve.points;
+  const speedAt = (t) => {
+    if (!points.length) return 0;
+    const after = points.findIndex((point) => point.t >= t);
+    if (after <= 0) return points[0].wpm;
+    if (after < 0) return points[points.length - 1].wpm;
+    const a = points[after - 1], b = points[after];
+    return a.wpm + ((b.wpm - a.wpm) * (t - a.t)) / (b.t - a.t);
+  };
+  const timeStep = [1, 2, 5, 10, 15, 30, 60].find((candidate) => duration / candidate <= 8) ?? 60;
+  const speedStep = maxSpeed / 4;
+  let ticks = '';
+  for (let t = 0; t <= duration + 1e-9; t += timeStep) ticks += `<text x="${x(t).toFixed(1)}" y="${height - 5}" text-anchor="middle">${t}s</text>`;
+  for (let i = 0; i <= 4; i++) ticks += `<text x="${left - 5}" y="${(y(i * speedStep) + 4).toFixed(1)}" text-anchor="end">${Math.round(i * speedStep)}</text>`;
+  const axis = `<path d="M${left} ${top}V${height - bottom}H${width - right}" fill="none" stroke="rgba(255,255,255,.3)" stroke-width="1"/>`;
+  const line = points.map((point, i) => `${i ? 'L' : 'M'}${x(point.t).toFixed(1)} ${y(point.wpm).toFixed(1)}`).join('');
+  const dots = punctureTimes.map((t) => `<circle cx="${x(Math.min(t, duration)).toFixed(1)}" cy="${y(speedAt(t)).toFixed(1)}" r="4" fill="#ff2d2d" stroke="#fff" stroke-width="1"/>`).join('');
+  return `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="Courbe de vitesse en mots par minute">${axis}${ticks}<path d="${line}" fill="none" stroke="var(--accent)" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>${dots}</svg>`;
+}
+
+function keyboardHtml(missed, layout) {
+  const max = Math.max(...Object.entries(missed.counts).filter(([key]) => key !== 'other').map(([, count]) => count), 1);
+  const keys = layouts[layout].rows.map((row) => `<div>${row.map((key) => {
+    const count = missed.counts[key] || 0;
+    const style = count ? ` style="background:rgba(255,45,45,${(0.25 + 0.65 * (count / max)).toFixed(2)});border-color:rgba(255,45,45,.9)"` : '';
+    return `<span${key === 'space' ? ' class="wide"' : ''}${style} title="${count} crevaison${count > 1 ? 's' : ''}">${key === 'space' ? 'ESPACE' : escapeHtml(key)}</span>`;
+  }).join('')}</div>`).join('');
+  const worst = missed.worst.map(([key, count]) => `<b>${key === 'space' ? 'espace' : escapeHtml(key)}</b> ×${count}`).join(' · ');
+  const others = missed.others ? `${worst ? ' · ' : ''}autres : ${missed.others}` : '';
+  return `<div class="keyboard">${keys}</div><div class="missed">${worst}${others}</div>`;
+}
+
+function updateDebrief(car) {
+  const panel = element('debrief');
+  const key = [race.text, car.finishTime, raceLog.hitTimes.length, raceLog.punctures.length, keyboardLayout].join('|');
+  if (panel.dataset.key === key) return;
+  panel.dataset.key = key;
+  const curve = speedCurve(raceLog.hitTimes, car.finishTime);
+  const missed = missedKeys(raceLog.punctures.map((puncture) => puncture.expected), keyboardLayout);
+  const slow = slowestWords(race.text, raceLog.hitTimes).slice(0, 3);
+  const layoutButtons = ['azerty', 'qwerty'].map((layout) => `<button type="button" data-layout="${layout}" class="${layout === keyboardLayout ? 'selected' : ''}">${layout.toUpperCase()}</button>`).join('');
+  panel.innerHTML = `<section><div class="head"><h3>TON BILAN</h3><span class="figures">moyenne <b>${curve.average}</b> · pic <b>${curve.peak}</b> mots/min</span></div>${speedChartSvg(curve, car.finishTime, raceLog.punctures.map((puncture) => puncture.t))}</section>
+<section><div class="head"><h3>TOUCHES RATÉES</h3><div class="layoutChoice">${layoutButtons}</div></div>${raceLog.punctures.length ? keyboardHtml(missed, keyboardLayout) : '<div class="clean">Aucune crevaison : course propre, bravo !</div>'}</section>
+<section><h3>MOTS LES PLUS LENTS</h3>${slow.length ? `<ol>${slow.map((entry) => `<li>${escapeHtml(entry.word)} <small>${entry.msPerCharacter} ms/car.</small></li>`).join('')}</ol>` : '<div class="missed">Pas assez de frappes pour juger.</div>'}</section>`;
+}
+
 let ownId = null;
 let lobbyPlayers = [];
 let hostId = null;
@@ -2322,6 +2417,7 @@ function updateHud(focus) {
   element('leaderboard').classList.toggle('selectable', focus.id !== ownId);
   element('results').hidden = !focus.finished || focus.id !== ownId;
   if (element('results').hidden) return;
+  updateDebrief(focus);
   const place = order.indexOf(focus) + 1;
   element('resultTitle').innerHTML = focus.unranked ? '<span>NON CLASSÉ</span>' : place === 1 ? '<span>VICTOIRE</span>' : `${place}<span>e</span> PLACE`;
   setHtmlIfChanged(element('resultRows'), `<tr><th></th><th>PILOTE</th><th>TEMPS</th><th>VITESSE</th><th>PRÉCISION</th><th>CREVAISONS</th></tr>${order.map((car, i) => `<tr class="${car.id === ownId ? 'player' : ''}"><td>${car.finished && !car.unranked && medals[i] ? medals[i] : i + 1}</td><td>${colorDot(car)}${escapeHtml(car.name)}</td><td>${car.finished ? formatTime(car.finishTime) : completion(car)}${car.unranked ? ' · non classé' : ''}</td><td>${car.finished ? `${typingSpeed(car, car.finishTime)} mots/min` : 'en course'}</td><td>${accuracy(car)} %</td><td>${car.punctures}</td></tr>`).join('')}`);
@@ -2729,6 +2825,10 @@ element('copyLink').addEventListener('click', async (event) => {
   }, 1600);
 });
 element('leaveButton').addEventListener('click', () => leaveRoom());
+element('debrief').addEventListener('click', (event) => {
+  const button = event.target.closest('button[data-layout]');
+  if (button) chooseKeyboardLayout(button.dataset.layout);
+});
 element('startButton').addEventListener('click', (event) => {
   post('/start', { token: ownToken });
   event.currentTarget.blur();
