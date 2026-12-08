@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { server, corpus: liveCorpus, drawRaceText, looksInhuman, replayKey } = require('./server');
-const { normalizeKey, matchesKey } = require('./typing');
+const { normalizeKey, matchesKey, normalizeCustomText, customTextMin, customTextMax } = require('./typing');
 
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -203,6 +203,49 @@ function checkTexts() {
   assert(drawn.some((text) => text.length <= 130) && drawn.some((text) => text.length > 130), 'des textes courts et longs');
 }
 
+function checkCustomTextRules() {
+  assert.equal(normalizeCustomText('  Bonjour \n\n le\tmonde  '), 'Bonjour le monde', 'retours, tabulations, espaces réduits et rognés');
+  assert.equal(normalizeCustomText('Salut 😀 toi\u0007 !'), 'Salut toi !', 'emoji et caractères de contrôle retirés, espace refermé');
+  assert.equal(normalizeCustomText('L\u2019été à Noël \u00ab oui \u00bb'), 'L\u2019été à Noël \u00ab oui \u00bb', 'apostrophes, accents et guillemets typables restent');
+  assert.equal(normalizeCustomText(42), '', 'une valeur qui n’est pas un texte donne le vide');
+  assert(customTextMin === 50 && customTextMax === 800);
+}
+
+async function checkCustomText() {
+  const base = `http://localhost:${server.address().port}`;
+  const post = (route, body) => fetch(base + route, { method: 'POST', body: JSON.stringify(body) });
+  const get = async (route) => (await fetch(base + route)).json();
+  const sentence = 'Le vent se leve sur la plaine, et les coureurs serrent les dents avant le depart.';
+  const host = await join(base, 'Hôte', 'new');
+  const state = () => get(`/state?room=${host.roomId}`);
+
+  assert.equal((await post('/settings', { token: host.token, textTheme: 'perso', customText: 'trop court' })).status, 400, 'texte trop court refusé');
+  assert.equal((await post('/settings', { token: host.token, textTheme: 'perso', customText: 'a'.repeat(customTextMax + 1) })).status, 400, 'texte trop long refusé');
+  assert.equal((await post('/settings', { token: host.token, textTheme: 'perso', customText: `😀😀\n${'b'.repeat(40)}` })).status, 400, 'la longueur se mesure après normalisation');
+  assert.equal((await state()).textTheme, 'tous', 'un refus ne change rien');
+  const guest = await join(base, 'Invité', host.roomId);
+  assert.equal((await post('/settings', { token: guest.token, textTheme: 'perso', customText: sentence })).status, 409, 'seul l’hôte fixe le texte');
+  assert.equal((await post('/settings', { token: host.token, textTheme: 'perso', customText: `  ${sentence} \n 😀` })).status, 204);
+  assert.equal((await state()).customLength, sentence.length, 'les invités reçoivent la longueur, normalisée');
+  assert.equal((await post('/settings', { token: host.token, botsEnabled: false })).status, 204);
+  assert.equal((await post('/start', { token: host.token })).status, 204);
+  assert.equal((await state()).text, sentence, 'la course part sur le texte personnalisé');
+  const noText = await join(base, 'Sans', 'new');
+  await post('/settings', { token: noText.token, textTheme: 'perso' });
+  assert.equal((await post('/start', { token: noText.token })).status, 409, 'thème perso sans texte : pas de départ');
+  guest.leave();
+  host.leave();
+  noText.leave();
+
+  const solo = await join(base, 'Solo', 'solo&theme=perso');
+  await pause(300);
+  assert.equal((await get(`/state?room=${solo.roomId}`)).startAt, 0, 'le solo perso attend le texte');
+  assert.equal((await post('/settings', { token: solo.token, textTheme: 'perso', customText: sentence })).status, 204);
+  const started = await get(`/state?room=${solo.roomId}`);
+  assert(started.startAt > 0 && started.text === sentence, 'le solo démarre sur le texte envoyé');
+  solo.leave();
+}
+
 async function checkTextTheme() {
   const base = `http://localhost:${server.address().port}`;
   const post = (route, body) => fetch(base + route, { method: 'POST', body: JSON.stringify(body) });
@@ -252,11 +295,13 @@ async function checkTextTheme() {
 
 checkPunctureRule()
   .then(checkKeyNormalization)
+  .then(checkCustomTextRules)
   .then(checkServerReplay)
   .then(checkPlausibility)
   .then(checkTexts)
   .then(checkNetworkRace)
   .then(checkTextTheme)
+  .then(checkCustomText)
   .then(() => {
     console.log('OK');
     process.exit(0);

@@ -5,7 +5,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const zlib = require('node:zlib');
 const { promisify } = require('node:util');
-const { typeCharacter } = require('./typing');
+const { typeCharacter, normalizeCustomText, customTextMin, customTextMax } = require('./typing');
 
 const port = Number(process.env.PORT) || 7824;
 const maxPlayers = 12;
@@ -23,7 +23,7 @@ const keyBackdateMs = 1000;
 const palette = [0xff3b1f, 0x2f7bff, 0x2fd67b, 0xffd21a, 0xb04dff, 0x19d3da, 0xff5fa2, 0xf2f2f2, 0xff8c1a, 0x8cff1a, 0x1a3cff, 0x8b5a2b];
 const carModels = ['rallye', 'coupe', 'pickup', 'buggy', 'moto', 'trottinette', 'trex'];
 const mapNames = ['foret', 'ville', 'desert'];
-const textThemes = ['tous', 'poles'];
+const textThemes = ['tous', 'poles', 'perso'];
 
 const botProfiles = [
   { name: 'Vega', wordsPerMinute: 55, errorRate: 0.008 },
@@ -82,6 +82,7 @@ function snapshot(room) {
     map: room.map,
     punctureSeconds: room.punctureSeconds,
     textTheme: room.textTheme,
+    customLength: room.customText.length,
     polesCount: corpus.poles.length,
     racePunctureSeconds: race ? race.punctureSeconds : 0,
     players: [...room.members.values()].map(({ id, name, color, model }) => ({ id, name, color, model })),
@@ -116,7 +117,7 @@ function createRace(room) {
   const drivers = [...humans, ...bots];
   const laneSpacing = drivers.length > 1 ? Math.min(3, 14 / (drivers.length - 1)) : 0;
   return {
-    text: drawRaceText(room.textTheme),
+    text: room.textTheme === 'perso' ? room.customText : drawRaceText(room.textTheme),
     startAt: Date.now() + countdownMs,
     punctureSeconds: room.punctureSeconds,
     cars: drivers.map((driver, i) => ({
@@ -132,6 +133,10 @@ function canStartRace(room) {
   if (!race || Date.now() - race.startAt > abandonedRaceMs) return true;
   return race.cars.filter((car) => !car.isBot && room.members.has(car.id)).every((car) => car.finished);
 }
+
+// Un thème est acceptable si son contenu existe ; « perso » attend son texte, vérifié au départ.
+const themeAvailable = (theme) => textThemes.includes(theme) && (theme !== 'poles' || corpus.poles.length > 0);
+const canStartText = (room) => room.textTheme !== 'perso' || room.customText.length >= customTextMin;
 
 function startRace(room) {
   room.race = createRace(room);
@@ -202,15 +207,15 @@ function recordKeys(player, report) {
   return true;
 }
 
-function findOrCreateRoom(requested, map) {
+function findOrCreateRoom(requested, map, theme) {
   if (requested !== 'new' && requested !== 'solo') return rooms.get(requested);
-  const room = { id: crypto.randomBytes(3).toString('hex'), solo: requested === 'solo', members: new Map(), race: null, botsEnabled: true, punctureSeconds: 2, textTheme: 'tous', map: mapNames.includes(map) ? map : 'foret' };
+  const room = { id: crypto.randomBytes(3).toString('hex'), solo: requested === 'solo', members: new Map(), race: null, botsEnabled: true, punctureSeconds: 2, textTheme: themeAvailable(theme) ? theme : 'tous', customText: '', map: mapNames.includes(map) ? map : 'foret' };
   rooms.set(room.id, room);
   return room;
 }
 
 function openEventStream(request, response, url) {
-  const room = findOrCreateRoom(url.searchParams.get('room') || 'new', url.searchParams.get('map'));
+  const room = findOrCreateRoom(url.searchParams.get('room') || 'new', url.searchParams.get('map'), url.searchParams.get('theme'));
   if (!room) {
     response.writeHead(404).end();
     return;
@@ -238,7 +243,7 @@ function openEventStream(request, response, url) {
     if (room.members.size === 0) rooms.delete(room.id);
     else broadcast(room);
   });
-  if (room.solo) startRace(room);
+  if (room.solo && canStartText(room)) startRace(room); // en solo « perso », le texte arrive par POST /settings
   else broadcast(room);
 }
 
@@ -307,19 +312,27 @@ const server = http.createServer(async (request, response) => {
     response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(snapshot(rooms.get(url.searchParams.get('room')))));
   } else if (request.method === 'POST' && url.pathname === '/start') {
     const player = players.get((await readJson(request)).token);
-    const allowed = Boolean(player) && player.id === hostId(player.room) && canStartRace(player.room);
+    const allowed = Boolean(player) && player.id === hostId(player.room) && canStartRace(player.room) && canStartText(player.room);
     if (allowed) startRace(player.room);
     response.writeHead(allowed ? 204 : 409).end();
   } else if (request.method === 'POST' && url.pathname === '/settings') {
-    const { token, botsEnabled, punctureSeconds, map, textTheme } = await readJson(request);
+    const { token, botsEnabled, punctureSeconds, map, textTheme, customText } = await readJson(request);
     const player = players.get(token);
     const allowed = Boolean(player) && player.id === hostId(player.room);
+    const custom = customText === undefined ? undefined : normalizeCustomText(customText);
+    if (allowed && custom !== undefined && (custom.length < customTextMin || custom.length > customTextMax)) {
+      response.writeHead(400, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: `Le texte doit faire entre ${customTextMin} et ${customTextMax} caractères (${custom.length} saisis).` }));
+      return;
+    }
     if (allowed) {
+      if (custom !== undefined) player.room.customText = custom;
       if (typeof botsEnabled === 'boolean') player.room.botsEnabled = botsEnabled;
       if (punctureChoices.includes(punctureSeconds)) player.room.punctureSeconds = punctureSeconds;
       if (mapNames.includes(map)) player.room.map = map;
-      if (textThemes.includes(textTheme) && (textTheme === 'tous' || corpus.poles.length)) player.room.textTheme = textTheme;
-      broadcast(player.room);
+      if (themeAvailable(textTheme)) player.room.textTheme = textTheme;
+      const { room } = player;
+      if (room.solo && !room.race && canStartText(room)) startRace(room);
+      else broadcast(room);
     }
     response.writeHead(allowed ? 204 : 409).end();
   } else if (request.method === 'POST' && url.pathname === '/progress') {
