@@ -141,10 +141,17 @@
   #customizeTabs button[aria-selected="true"] { color: #fff; border-bottom-color: var(--accent); }
   #customizePanels { padding-top: 12px; min-height: 108px; }
   #skinChoices, #mapPicker { display: contents; }
-  :is(#modelChoices, #colorChoices, #mapChoices, #hostMaps, #difficulty, #textTheme) button { border: 1px solid var(--line); background: rgba(255, 255, 255, .08); font-size: 20px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; cursor: pointer; transition: transform .15s, box-shadow .15s, background .15s; }
-  :is(#modelChoices, #colorChoices, #mapChoices, #hostMaps, #difficulty, #textTheme) button:hover:not(:disabled) { background-color: rgba(255, 255, 255, .18); }
-  :is(#modelChoices, #colorChoices, #mapChoices, #hostMaps, #difficulty, #textTheme) button.selected { transform: scale(1.03); box-shadow: 0 0 0 2px var(--accent), 0 0 16px rgba(255, 122, 26, .5); }
-  :is(#modelChoices, #mapChoices, #hostMaps, #difficulty, #textTheme) button.selected { background-color: rgba(255, 122, 26, .2); }
+  :is(#modelChoices, #colorChoices, #mapChoices, #soloThemes, #hostMaps, #difficulty, #textTheme) button { border: 1px solid var(--line); background: rgba(255, 255, 255, .08); font-size: 20px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; cursor: pointer; transition: transform .15s, box-shadow .15s, background .15s; }
+  :is(#modelChoices, #colorChoices, #mapChoices, #soloThemes, #hostMaps, #difficulty, #textTheme) button:hover:not(:disabled) { background-color: rgba(255, 255, 255, .18); }
+  :is(#modelChoices, #colorChoices, #mapChoices, #soloThemes, #hostMaps, #difficulty, #textTheme) button.selected { transform: scale(1.03); box-shadow: 0 0 0 2px var(--accent), 0 0 16px rgba(255, 122, 26, .5); }
+  :is(#modelChoices, #mapChoices, #soloThemes, #hostMaps, #difficulty, #textTheme) button.selected { background-color: rgba(255, 122, 26, .2); }
+  #soloThemes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  #soloThemes button { padding: 12px 6px; border-radius: var(--radius); }
+  .customText { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
+  .customText textarea { width: 100%; padding: 8px 14px; border-radius: var(--radius); border: 1px solid var(--line); background: rgba(255, 255, 255, .08); font: inherit; font-size: 18px; resize: vertical; }
+  .customText textarea::placeholder { color: var(--muted); }
+  .customCount { font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .customText.invalid .customCount { color: var(--accent); }
   #modelChoices { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   #modelChoices button { padding: 12px 14px; border-radius: var(--radius); text-align: left; }
   #colorChoices { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px 8px; }
@@ -170,14 +177,14 @@
   .room button { padding: 6px 16px; font-size: 18px; }
   .link { align-self: flex-start; padding: 2px 0; background: none; border: 0; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 16px; letter-spacing: 2px; cursor: pointer; }
   .link:hover { color: #fff; }
-  #credits { margin: auto; width: min(520px, calc(100vw - 32px)); color: #fff; background: #10141d; border: 1px solid var(--line); border-top: 4px solid var(--accent); border-radius: var(--radius); }
-  #credits::backdrop { background: rgba(0, 0, 0, .65); }
-  #credits form { display: flex; flex-direction: column; gap: 6px; padding: 20px 24px; }
-  #credits h2 { font-size: 34px; font-style: italic; font-weight: 900; }
+  :is(#credits, #customTextDialog) { margin: auto; width: min(520px, calc(100vw - 32px)); color: #fff; background: #10141d; border: 1px solid var(--line); border-top: 4px solid var(--accent); border-radius: var(--radius); }
+  :is(#credits, #customTextDialog)::backdrop { background: rgba(0, 0, 0, .65); }
+  :is(#credits, #customTextDialog) form { display: flex; flex-direction: column; gap: 6px; padding: 20px 24px; }
+  :is(#credits, #customTextDialog) h2 { font-size: 34px; font-style: italic; font-weight: 900; }
   #credits h3 { margin-top: 10px; font-size: 15px; letter-spacing: 3px; color: var(--accent); }
   #credits ul { padding: 0; list-style: none; }
   #credits li { font-size: 18px; line-height: 1.4; }
-  #credits button { align-self: flex-end; margin-top: 10px; padding: 8px 22px; border: 0; border-radius: var(--radius); background: var(--accent); color: #111; font-size: 20px; font-weight: 800; cursor: pointer; }
+  :is(#credits, #customTextDialog) button { align-self: flex-end; margin-top: 10px; padding: 8px 22px; border: 0; border-radius: var(--radius); background: var(--accent); color: #111; font-size: 20px; font-weight: 800; cursor: pointer; }
   #muteButton { position: fixed; top: var(--edge); left: 50%; margin-left: 120px; z-index: 3; width: 44px; height: 44px; border-radius: 50%; border: 1px solid var(--line); background: var(--glass); font-size: 20px; cursor: pointer; }
   body:has(#menu:not([hidden]), #lobby:not([hidden])) #muteButton { left: auto; right: var(--edge); margin-left: 0; }
   .hint { font-size: 16px; color: var(--muted); }
@@ -204,7 +211,8 @@
   #botsToggle { grid-column: 2; grid-row: 2; }
   #hostMaps { grid-column: 2; grid-row: 3; gap: 8px; }
   #difficulty { grid-column: 2; grid-row: 4; display: grid; grid-template-columns: repeat(4, 1fr); }
-  #textTheme { grid-column: 2; grid-row: 5; display: grid; grid-template-columns: repeat(2, 1fr); }
+  #textTheme { grid-column: 2; grid-row: 5; display: grid; grid-template-columns: repeat(3, 1fr); }
+  #customInfo { grid-column: 1 / -1; font-size: 18px; font-weight: 700; }
   #hostMaps .label, #difficulty .label, #textTheme .label { grid-column: 1 / -1; margin-bottom: 6px; }
   :is(#difficulty, #textTheme) button { position: relative; padding: 8px 0; text-align: center; border-radius: 0; }
   :is(#difficulty, #textTheme) button + button { border-left: 0; }
@@ -234,7 +242,8 @@
   #startZone { display: flex; flex-direction: column; gap: 8px; }
   #lobbyPanel > #hostControls > #startZone { grid-column: 2; grid-row: 6; align-self: end; }
   #startButton { padding: 12px 16px; border: 0; background: var(--accent); color: #111; font-size: 28px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; text-align: center; cursor: pointer; transition: transform .15s, background .15s; }
-  #startButton:hover { background: #ff9648; transform: scale(1.03); }
+  #startButton:disabled { opacity: .5; cursor: default; }
+  #startButton:hover:not(:disabled) { background: #ff9648; transform: scale(1.03); }
   #startZone .cta { font-size: 18px; text-align: center; color: #fff; }
   #lobbyPanel > #hostControls { display: contents; }
   #hostControls.floating { position: fixed; bottom: 4%; left: 0; right: 0; z-index: 1; display: flex; flex-direction: row; flex-wrap: wrap; justify-content: center; align-items: stretch; gap: 10px; padding: 0 16px; }
@@ -245,7 +254,7 @@
   /* flottant : le sélecteur de crevaison garde son libellé (« 1 s » seul ne dit rien) et des boutons séparés, sinon les quatre choix s'écrasent dans 134 px */
   #hostControls.floating :is(#difficulty, #textTheme) { grid-auto-flow: row; gap: 4px 6px; }
   #hostControls.floating #difficulty { grid-template-columns: repeat(4, minmax(46px, auto)); }
-  #hostControls.floating #textTheme { grid-template-columns: repeat(2, minmax(46px, auto)); }
+  #hostControls.floating #textTheme { grid-template-columns: repeat(3, minmax(46px, auto)); }
   #hostControls.floating :is(#difficulty, #textTheme) .label { display: block; margin-bottom: 0; }
   #hostControls.floating :is(#difficulty, #textTheme) button { padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius); font-size: 16px; letter-spacing: .04em; }
   @media (max-width: 900px) {
@@ -297,6 +306,7 @@
           <button type="button" role="tab" id="tabModel" data-tab="model" aria-controls="modelChoices" aria-selected="true">Voiture</button>
           <button type="button" role="tab" id="tabColor" data-tab="color" aria-controls="colorChoices" aria-selected="false" tabindex="-1">Couleur</button>
           <button type="button" role="tab" id="tabMap" data-tab="map" aria-controls="mapChoices" aria-selected="false" tabindex="-1">Carte</button>
+          <button type="button" role="tab" id="tabText" data-tab="text" aria-controls="textChoices" aria-selected="false" tabindex="-1">Texte</button>
         </div>
         <div id="customizePanels">
           <div id="skinChoices">
@@ -306,18 +316,31 @@
           <div id="mapPicker">
             <div id="mapChoices" role="tabpanel" data-tab="map" aria-labelledby="tabMap" hidden><button type="button" class="mapCard" data-map="foret">Forêt</button><button type="button" class="mapCard" data-map="ville">Ville</button><button type="button" class="mapCard" data-map="desert">Désert</button></div>
           </div>
+          <div id="textChoices" role="tabpanel" data-tab="text" aria-labelledby="tabText" hidden>
+            <div id="soloThemes"><button type="button" data-theme="tous">Aléatoire</button><button type="button" data-theme="poles">Pôles</button><button type="button" data-theme="perso">Personnalisé</button></div>
+            <div id="menuCustom" hidden></div>
+          </div>
         </div>
       </div>
       <div class="modes">
         <button class="primary" value="new">Ouvrir une course</button>
         <button value="solo">Jouer en solo</button>
       </div>
+      <div id="soloHint" class="hint" hidden></div>
       <div id="roomsTitle" class="label">Courses ouvertes</div>
       <div id="roomList"></div>
     </form>
     <button id="creditsButton" type="button" class="link">CRÉDITS</button>
   </div>
 </div>
+
+<dialog id="customTextDialog" aria-labelledby="customTextTitle">
+  <form method="dialog">
+    <h2 id="customTextTitle">Texte de la course</h2>
+    <div id="hostCustom"></div>
+    <button id="customTextOk" value="ok">Valider</button>
+  </form>
+</dialog>
 
 <dialog id="credits" aria-labelledby="creditsTitle">
   <form method="dialog">
@@ -394,6 +417,8 @@
   <div id="textTheme"><div class="label">Textes</div>
     <button data-theme="tous">Tous</button>
     <button data-theme="poles">Pôles</button>
+    <button data-theme="perso">Perso</button>
+    <div id="customInfo" hidden></div>
   </div>
   <div id="startZone">
     <button id="startButton" type="button">Lancer la course</button>
@@ -2000,6 +2025,7 @@ let botsEnabled = true;
 let punctureSeconds = 2;
 let textTheme = 'tous';
 let polesCount = 0;
+let customLength = 0;
 let clockOffset = 0;
 let ownToken = null;
 let pendingKeys = [];
@@ -2020,9 +2046,16 @@ let attractView = buildCarView(attractCar, 0);
 
 const colorNames = ['Rouge', 'Bleu', 'Vert', 'Jaune', 'Violet', 'Cyan', 'Rose', 'Blanc', 'Orange', 'Citron vert', 'Bleu roi', 'Marron'];
 
+// Choix de texte du solo, gardé comme skin et map ; le texte collé est déjà normalisé.
+const soloText = { theme: 'tous', custom: '' };
+try { Object.assign(soloText, JSON.parse(localStorage.getItem('text'))); } catch {}
+if (!['tous', 'poles', 'perso'].includes(soloText.theme)) soloText.theme = 'tous';
+if (typeof soloText.custom !== 'string') soloText.custom = '';
+const soloTextLabels = { poles: 'Textes Pôles', perso: 'Texte perso' };
+
 function showChoiceSummary() {
   const mapLabel = element('mapChoices').querySelector(`[data-map="${chosenMap}"]`).textContent;
-  element('choiceSummary').textContent = [carStyles[skin.model].label, colorNames[skinColors.indexOf(skin.color)], mapLabel].join(' · ');
+  element('choiceSummary').textContent = [carStyles[skin.model].label, colorNames[skinColors.indexOf(skin.color)], mapLabel, soloTextLabels[soloText.theme]].filter(Boolean).join(' · ');
 }
 
 function markSelected(button, selected) {
@@ -2064,6 +2097,55 @@ element('mapChoices').addEventListener('click', (event) => {
   try { localStorage.setItem('map', chosenMap); } catch {}
   showMapChoices();
   applyMap(chosenMap);
+});
+
+// Saisie du texte personnalisé, commune au menu (solo) et à la fenêtre de l'hôte.
+// Rend { set(texte), text (normalisé), reason ('' si valide) } ; onChange est rappelé à chaque frappe.
+function mountCustomText(container, onChange) {
+  container.classList.add('customText');
+  container.innerHTML = '<textarea rows="4" placeholder="Collez ici le texte à taper" aria-label="Texte personnalisé" autocomplete="off" spellcheck="false"></textarea><div class="customCount"></div><div class="hint"></div>';
+  const [field, count, message] = container.children;
+  const editor = { text: '', reason: '', set(value) { field.value = value; check(); } };
+  function check() {
+    editor.text = normalizeCustomText(field.value);
+    const { length } = editor.text;
+    editor.reason = length < customTextMin ? `Encore ${customTextMin - length} caractère${customTextMin - length > 1 ? 's' : ''} au minimum (${customTextMin})`
+      : length > customTextMax ? `Trop long : retirez ${length - customTextMax} caractère${length - customTextMax > 1 ? 's' : ''}` : '';
+    container.classList.toggle('invalid', Boolean(editor.reason));
+    count.textContent = `${length} / ${customTextMax}`;
+    message.textContent = editor.reason;
+    onChange(editor);
+  }
+  field.addEventListener('input', check);
+  return editor;
+}
+
+function showTextChoices() {
+  for (const button of element('soloThemes').children) markSelected(button, button.dataset.theme === soloText.theme);
+  const invalid = soloText.theme === 'perso' && menuEditor.reason;
+  element('menuCustom').hidden = soloText.theme !== 'perso';
+  element('soloHint').hidden = !invalid;
+  element('soloHint').textContent = invalid ? `Solo indisponible : ${menuEditor.reason.toLowerCase()}` : '';
+  document.querySelector('.modes button[value="solo"]').disabled = Boolean(invalid);
+  showChoiceSummary();
+}
+
+function saveSoloText() {
+  try { localStorage.setItem('text', JSON.stringify(soloText)); } catch {}
+  showTextChoices();
+}
+
+const menuEditor = mountCustomText(element('menuCustom'), (editor) => {
+  soloText.custom = editor.text;
+  saveSoloText();
+});
+menuEditor.set(soloText.custom);
+element('soloThemes').addEventListener('click', (event) => {
+  const button = event.target.closest('button');
+  if (!button) return;
+  soloText.theme = button.dataset.theme;
+  saveSoloText();
+  if (soloText.theme === 'perso') element('menuCustom').querySelector('textarea').focus();
 });
 
 const customizeTabs = element('customizeTabs');
@@ -2257,18 +2339,25 @@ function updateHostControls(visible, raceExists) {
   element('botsEnabled').checked = botsEnabled;
   element('botsEnabled').disabled = !isHost;
   for (const button of controls.querySelectorAll('button[data-seconds], button[data-map], button[data-theme]')) button.disabled = !isHost;
+  const guestCustom = !isHost && textTheme === 'perso';
   for (const button of element('textTheme').querySelectorAll('button')) {
     const empty = button.dataset.theme === 'poles' && polesCount === 0;
     markSelected(button, button.dataset.theme === textTheme);
     button.disabled = !isHost || empty;
-    button.title = empty ? 'Aucun texte pour l’instant' : '';
+    button.title = empty ? 'Aucun texte pour l’instant' : button.dataset.theme === 'perso' && customLength ? `${customLength} caractères` : '';
+    button.hidden = guestCustom;
   }
+  element('customInfo').hidden = !guestCustom;
+  element('customInfo').textContent = `Texte personnalisé (${customLength} caractères)`;
+  const noText = textTheme === 'perso' && customLength < customTextMin;
+  element('startButton').disabled = noText;
   for (const button of element('difficulty').querySelectorAll('button')) markSelected(button, Number(button.dataset.seconds) === punctureSeconds);
   for (const button of element('hostMaps').querySelectorAll('button')) markSelected(button, maps[button.dataset.map] === activeMap);
   element('startButton').hidden = !isHost;
   element('startButton').textContent = raceExists ? 'Relancer la course' : 'Lancer la course';
   if (isHost) element('startHint').textContent = raceExists ? 'Entrée pour relancer, quand tous les pilotes ont fini' : 'Entrée pour lancer la course pour tout le monde';
-  else element('startHint').textContent = `En attente de ${host ? host.name : 'l’hôte'}…`;
+  if (isHost && noText) element('startHint').textContent = 'Choisissez d’abord un texte valide (bouton Perso)';
+  if (!isHost) element('startHint').textContent = `En attente de ${host ? host.name : 'l’hôte'}…`;
   element('startHint').classList.toggle('cta', !isHost);
   element('lobby').querySelector('h1').innerHTML = isHost ? 'VOTRE <span>COURSE</span>' : `COURSE DE <span>${escapeHtml(host ? host.name : '')}</span>`;
 }
@@ -2591,6 +2680,7 @@ function applySnapshot(remote) {
   punctureSeconds = remote.punctureSeconds;
   textTheme = remote.textTheme;
   polesCount = remote.polesCount;
+  customLength = remote.customLength;
   applyMap(remote.map);
   if (remote.startAt !== race.startAt) adoptRace(remote);
   for (const { id, typed, punctures, penaltyUntil, finished, finishTime, unranked } of remote.cars) {
@@ -2652,8 +2742,21 @@ element('difficulty').addEventListener('click', (event) => {
 element('textTheme').addEventListener('click', (event) => {
   const button = event.target.closest('button');
   if (!button) return;
-  post('/settings', { token: ownToken, textTheme: button.dataset.theme });
   button.blur();
+  if (button.dataset.theme === 'perso') return openHostCustom();
+  post('/settings', { token: ownToken, textTheme: button.dataset.theme });
+});
+const hostEditor = mountCustomText(element('hostCustom'), (editor) => { element('customTextOk').disabled = Boolean(editor.reason); });
+const customTextDialog = element('customTextDialog');
+function openHostCustom() {
+  hostEditor.set(soloText.custom);
+  customTextDialog.showModal();
+}
+customTextDialog.addEventListener('click', (event) => { if (event.target === customTextDialog) customTextDialog.close(); });
+customTextDialog.addEventListener('close', () => {
+  if (customTextDialog.returnValue !== 'ok' || hostEditor.reason) return;
+  menuEditor.set(hostEditor.text);
+  post('/settings', { token: ownToken, textTheme: 'perso', customText: hostEditor.text });
 });
 element('hostMaps').addEventListener('click', (event) => {
   const button = event.target.closest('button');
@@ -2695,8 +2798,12 @@ function enterRoom(requestedRoom) {
   element('connection').textContent = '';
   const name = element('pilotName').value.trim();
   try { localStorage.setItem('pilotName', name); } catch {}
-  events = new EventSource(`/events?room=${encodeURIComponent(requestedRoom)}&name=${encodeURIComponent(name)}&color=${skin.color}&model=${skin.model}&map=${chosenMap}`);
-  events.addEventListener('welcome', (message) => { ({ id: ownId, token: ownToken } = JSON.parse(message.data)); });
+  events = new EventSource(`/events?room=${encodeURIComponent(requestedRoom)}&name=${encodeURIComponent(name)}&color=${skin.color}&model=${skin.model}&map=${chosenMap}${requestedRoom === 'solo' ? `&theme=${soloText.theme}` : ''}`);
+  events.addEventListener('welcome', (message) => {
+    ({ id: ownId, token: ownToken } = JSON.parse(message.data));
+    // En solo « perso », le serveur attend le texte (POST, jamais dans l'URL) avant de lancer la course.
+    if (requestedRoom === 'solo' && soloText.theme === 'perso') post('/settings', { token: ownToken, textTheme: 'perso', customText: soloText.custom });
+  });
   events.onmessage = (message) => applySnapshot(JSON.parse(message.data));
   events.onerror = () => leaveRoom(ownId ? 'Connexion au serveur perdue.' : 'Impossible de rejoindre cette course (pleine ou fermée).');
 }
