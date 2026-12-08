@@ -1214,6 +1214,7 @@ function buildNumberMaterial(number) {
 const carStyles = {
   rallye: {
     label: 'Rallye',
+    dust: { size: 0.35, rate: 0.7, back: 0.3, spread: 0.8, rise: 0.7, decay: 1.5 },
     sound: { kind: 'engine', file: 'moteur_rallye.wav', idle: 0.55, top: 1.35, gain: 0.65, cutoff: 2500 },
     body: [[-2.05, 0.38], [2, 0.38], [2.08, 0.62], [1.95, 0.86], [0.85, 0.98], [-1.9, 1], [-2.08, 0.8]],
     cabin: [[0.9, 0.94], [0.2, 1.46], [-1.05, 1.48], [-1.7, 0.96]],
@@ -1232,6 +1233,7 @@ const carStyles = {
   },
   coupe: {
     label: 'Coupé',
+    dust: { size: 0.35, rate: 0.7, back: 0.3, spread: 0.8, rise: 0.7, decay: 1.5 },
     sound: { kind: 'engine', file: 'moteur_coupe.wav', idle: 1, top: 2.4, gain: 0.6, cutoff: 3500 },
     body: [[-2.1, 0.38], [2.1, 0.38], [2.18, 0.55], [1.9, 0.74], [0.7, 0.86], [-1.6, 0.92], [-2.15, 0.78]],
     cabin: [[0.75, 0.82], [-0.1, 1.28], [-0.9, 1.28], [-1.9, 0.88]],
@@ -1247,6 +1249,7 @@ const carStyles = {
   },
   pickup: {
     label: 'Pick-up',
+    dust: { size: 0.4, rate: 0.7, back: 0.3, spread: 1, rise: 0.7, decay: 1.5 },
     sound: { kind: 'engine', file: 'moteur_pickup.wav', idle: 1, top: 2, gain: 0.8, cutoff: 1800 },
     body: [[-2.1, 0.45], [2.05, 0.45], [2.12, 0.75], [2, 1.02], [0.95, 1.1], [-2.1, 1.1]],
     cabin: [[0.9, 1.06], [0.55, 1.6], [-0.4, 1.6], [-0.5, 1.06]],
@@ -1267,6 +1270,7 @@ const carStyles = {
   },
   buggy: {
     label: 'Buggy',
+    dust: { size: 0.4, rate: 0.7, back: 0.3, spread: 1, rise: 0.7, decay: 1.5 },
     sound: { kind: 'engine', file: 'moteur_buggy.wav', idle: 1, top: 2.3, gain: 0.5, cutoff: 3000 },
     body: [[-1.9, 0.38], [2, 0.38], [2.1, 0.55], [1.6, 0.78], [0.6, 0.85], [-1.2, 0.9], [-1.9, 1.05]],
     nose: [0.5, 2.14],
@@ -1288,7 +1292,7 @@ const carStyles = {
   },
   // Deux-roues : pas de forme de secours (sans leur .glb on retombe sur la rallye), pilote posé à la main (riderPoses),
   // `mirror: false` = pas de rétroviseur (absent : rétroviseur présent),
-  // `lean` = inclinaison du véhicule entier dans les virages (rad par unité de braquage, braquage <= 0,45), `flame` = [x, y] de la flamme du turbo, `dust` = réglages de la poussière (absent : nuage des voitures).
+  // `lean` = inclinaison du véhicule entier dans les virages (rad par unité de braquage, braquage <= 0,45), `flame` = [x, y] de la flamme du turbo, `dust` = réglages de la poussière (propre à chaque véhicule).
   moto: {
     label: 'Moto',
     sound: { kind: 'engine', file: 'moteur_moto.wav', idle: 0.8, top: 1.9, gain: 0.55, cutoff: 4500 },
@@ -1751,10 +1755,10 @@ function buildCarView(car, index) {
   if (car.name && car.id !== ownId) mesh.add(buildNameLabel(car.name, style.creature?.nameY));
   const pilot = seatPilot(body, style, creature?.saddle);
   scene.add(mesh);
-  return { car, mesh, body, pilot, creature, creatureStyle: style.creature, wheels, dustZ: style.dust && (creature ? -0.5 : Math.min(...wheels.map((wheel) => wheel.parent.position.z - (wheel.userData.radius ?? radius)))) - style.dust.back, radius, frontPivots, lean: style.lean ?? 0, dustStyle: style.dust, dust: style.dust && bikeDustFor(wanted, style.dust), rearLeftWheel: wheels[2] ?? wheels[1], flame, tailLight, pitch: 0, steer: 0, lastSpeed: car.speed, lastHeading: car.heading };
+  return { car, mesh, body, pilot, creature, creatureStyle: style.creature, wheels, dustZ: style.dust && (creature ? -0.5 : Math.min(...wheels.map((wheel) => wheel.parent.position.z - (wheel.userData.radius ?? radius)))) - style.dust.back, radius, frontPivots, lean: style.lean ?? 0, dustStyle: style.dust, dust: style.dust && dustFor(wanted, style.dust), rearLeftWheel: wheels[2] ?? wheels[1], flame, tailLight, pitch: 0, steer: 0, lastSpeed: car.speed, lastHeading: car.heading };
 }
 
-// Nuages de poussière : un pour les voitures, un par style de deux-roues (leur gabarit est autre, voir `dust` dans carStyles).
+// Nuages de poussière : un par style de véhicule (chacun son gabarit, voir `dust` dans carStyles).
 const dustTexture = new THREE.CanvasTexture(drawOnCanvas(64, 64, (context) => {
   const glow = context.createRadialGradient(32, 32, 0, 32, 32, 32);
   glow.addColorStop(0, 'rgba(255,255,255,1)');
@@ -1779,9 +1783,8 @@ function createDustCloud({ capacity = 500, sizeScale = 1, rise = 1.6, decay = 0.
   if (activeMap) applyMapDust(cloud, activeMap);
   return cloud;
 }
-const dust = createDustCloud();
-const bikeDusts = {};
-const bikeDustFor = (styleKey, { size, rise, decay }) => (bikeDusts[styleKey] ??= createDustCloud({ capacity: 150, sizeScale: size, rise, decay }));
+const dusts = {};
+const dustFor = (styleKey, { size, rise, decay }) => (dusts[styleKey] ??= createDustCloud({ capacity: 150, sizeScale: size, rise, decay }));
 
 function emitDust(cloud, x, y, z, spread = 1, lift = 0.3) {
   cloud.positions.set([x + (Math.random() - 0.5) * spread, y + lift, z + (Math.random() - 0.5) * spread], cloud.cursor * 3);
@@ -1844,13 +1847,12 @@ function updateCarView(view, time, dt) {
   view.flame.scale.z = turbo * (0.6 + Math.random() * 0.5);
   view.tailLight.emissiveIntensity = punctured ? 4 : 1.2;
 
-  const bikeDust = view.dustStyle;
-  const dustRate = (car.speed * 0.5 + (sagging ? 45 : 0)) * activeMap.dust.rate * (bikeDust?.rate ?? 1);
+  const dustStyle = view.dustStyle;
+  // crevaison : surplus modeste, pour que le nuage reste bas et derrière le véhicule
+  const dustRate = (car.speed * 0.5 + (sagging ? 12 : 0)) * activeMap.dust.rate * dustStyle.rate;
   if ((car.speed > 5 || sagging) && Math.random() < dustRate * dt) {
-    if (bikeDust) {
-      // deux-roues : au sol, juste derrière le bord arrière du pneu (le nuage ne doit pas recouvrir la roue vue de la caméra de poursuite)
-      emitDust(view.dust, car.x + sinHeading * view.dustZ, y, car.z + cosHeading * view.dustZ, bikeDust.spread, 0.1);
-    } else emitDust(dust, car.x - sinHeading * 2.2, y, car.z - cosHeading * 2.2);
+    // au sol, juste derrière le bord arrière du pneu (le nuage ne doit pas recouvrir le véhicule vu de la caméra de poursuite)
+    emitDust(view.dust, car.x + sinHeading * view.dustZ, y, car.z + cosHeading * view.dustZ, dustStyle.spread, 0.1);
   }
 }
 
