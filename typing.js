@@ -9,14 +9,15 @@ const customTextMax = 800;
 const normalizeCustomText = (raw) => typeof raw !== 'string' ? '' : Array.from(raw.normalize('NFC').replace(/\s+/g, ' '))
   .filter((character) => /^[ -~]$/.test(normalizeKey(character))).join('').replace(/ +/g, ' ').trim();
 
-// Classement de la course : non classés en dernier, arrivés d'abord, puis progression `typed`
-// (la distance départage côté client, le serveur n'en a pas).
+// Classement de la course : non classés en dernier, arrivés d'abord, puis progression `typed`.
+// À égalité, l'ordre des voitures, le même au serveur et sur chaque poste : rien de local (comme la
+// distance animée) ne doit départager, sinon chaque poste a son classement et sa durée de crevaison.
 function ranking(race) {
   return [...race.cars].sort((a, b) => {
     if (a.unranked !== b.unranked) return a.unranked ? 1 : -1;
     if (a.finished && b.finished) return a.finishTime - b.finishTime;
     if (a.finished !== b.finished) return a.finished ? -1 : 1;
-    return b.typed - a.typed || (b.distance || 0) - (a.distance || 0);
+    return b.typed - a.typed;
   });
 }
 

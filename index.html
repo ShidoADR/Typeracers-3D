@@ -511,6 +511,7 @@ function placeOnTrack(car) {
 
 function createCar(driver) {
   const car = { typed: 0, punctures: 0, penaltyUntil: 0, finished: false, finishTime: 0, ...driver, penalty: 0, penaltySpan: 0, distance: 0, speed: 0, streak: 0, mistake: '' };
+  car.judgedPunctures = car.punctures;
   placeOnTrack(car);
   return car;
 }
@@ -529,8 +530,30 @@ function stepRace(race, now, dt, ownId) {
   race.countdown = (race.startAt - now) / 1000;
   race.time = Math.max(0, -race.countdown);
   for (const car of race.cars) {
-    car.penalty = car.id === ownId ? Math.max(0, car.penalty - dt) : Math.max(0, (car.penaltyUntil - now) / 1000);
+    const awaitingVerdict = car.id === ownId && car.punctures > car.judgedPunctures;
+    car.penalty = awaitingVerdict ? Math.max(0, car.penalty - dt) : Math.max(0, (car.penaltyUntil - now) / 1000);
     if (race.countdown <= 0) moveCar(race, car, dt);
+  }
+}
+
+// Frappe du joueur sur son propre poste. La crevaison prédite s'affiche tout de suite, mais le clavier
+// reste bloqué jusqu'au verdict du serveur : lui seul fixe sa durée (en rattrapage, selon le classement
+// qu'il voit, plus frais que celui du poste), et c'est elle que voient les autres postes.
+function pressKey(race, car, character) {
+  return car.punctures > car.judgedPunctures ? 'locked' : typeCharacter(race, car, character);
+}
+
+// État d'une voiture reçu du serveur : les autres sont recopiées ; la sienne garde sa progression locale,
+// en avance sur le serveur, mais prend la crevaison qu'il a jugée.
+function adoptRemoteCar(car, remote, ownId) {
+  if (car.id !== ownId) {
+    const { typed, punctures, penaltyUntil, penaltySpan, finished, finishTime, unranked } = remote;
+    const streak = punctures > car.punctures ? 0 : car.streak + Math.max(0, typed - car.typed);
+    Object.assign(car, { typed, punctures, penaltyUntil, penaltySpan, finished, finishTime, streak, unranked });
+  } else {
+    car.unranked = remote.unranked;
+    if (remote.finished) car.finishTime = remote.finishTime;
+    if (remote.punctures >= car.punctures) Object.assign(car, { judgedPunctures: car.punctures, penaltyUntil: remote.penaltyUntil, penaltySpan: remote.penaltySpan });
   }
 }
 
@@ -2788,16 +2811,9 @@ function applySnapshot(remote) {
   customLength = remote.customLength;
   applyMap(remote.map);
   if (remote.startAt !== race.startAt) adoptRace(remote);
-  for (const { id, typed, punctures, penaltyUntil, penaltySpan, finished, finishTime, unranked } of remote.cars) {
-    const car = race.cars.find((candidate) => candidate.id === id);
-    if (!car) continue;
-    if (id !== ownId) {
-      const streak = punctures > car.punctures ? 0 : car.streak + Math.max(0, typed - car.typed);
-      Object.assign(car, { typed, punctures, penaltyUntil, penaltySpan, finished, finishTime, streak, unranked });
-    } else {
-      car.unranked = unranked;
-      if (finished) car.finishTime = finishTime;
-    }
+  for (const remoteCar of remote.cars) {
+    const car = race.cars.find((candidate) => candidate.id === remoteCar.id);
+    if (car) adoptRemoteCar(car, remoteCar, ownId);
   }
 }
 
@@ -2984,11 +3000,11 @@ addEventListener('keydown', (event) => {
   if (!car || event.repeat || event.key.length !== 1 || event.ctrlKey || event.metaKey) return;
   event.preventDefault();
   const expected = race.text[car.typed];
-  const outcome = typeCharacter(race, car, event.key);
+  const outcome = pressKey(race, car, event.key);
   if (outcome === 'hit') raceLog.hitTimes.push(race.time);
   if (outcome === 'puncture') raceLog.punctures.push({ expected, t: race.time });
   if (outcome !== 'locked') pendingKeys.push([event.key, Math.round(performance.timeOrigin + event.timeStamp) + clockOffset]);
-  if (car.finished) sendKeys();
+  if (car.finished || outcome === 'puncture') sendKeys();
   if (outcome === 'puncture' && !carStyles[car.model]?.creature) playPunctureSound();
   if (outcome === 'hit') playTone(660 + 110 * turboLevel(car), 0.04, 0, 0.05);
   if (outcome === 'hit' && car.finished) {

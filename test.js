@@ -8,7 +8,9 @@ const { layoutFromKeyQ, keyFor, missedKeys, speedCurve, slowestWords } = require
 
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function checkPunctureRule() {
+let simulation;
+async function loadSimulation() {
+  if (simulation) return simulation;
   const html = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
   const threeUrl = 'https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js';
   const scripts = [...html.matchAll(/<script(?: id="simulation")?>([\s\S]*?)<\/script>/g)].map((match) => match[1]);
@@ -16,9 +18,13 @@ async function checkPunctureRule() {
   const context = vm.createContext({});
   vm.runInContext(await (await fetch(threeUrl)).text(), context);
   vm.runInContext(fs.readFileSync(path.join(__dirname, 'typing.js'), 'utf8'), context);
-  vm.runInContext(`${scripts[0]}; track = buildTrack(); globalThis.api = { createCar, stepRace, typeCharacter };`, context);
+  vm.runInContext(`${scripts[0]}; track = buildTrack(); globalThis.api = { createCar, stepRace, typeCharacter, pressKey, adoptRemoteCar };`, context);
+  simulation = context.api;
+  return simulation;
+}
 
-  const { createCar, stepRace, typeCharacter } = context.api;
+async function checkPunctureRule() {
+  const { createCar, stepRace, typeCharacter } = await loadSimulation();
   const dt = 1 / 60;
   const car = createCar({ id: 'me', lane: 0 });
   const race = { text: 'abc', startAt: 1000, punctureSeconds: 2, countdown: Infinity, time: 0, cars: [car] };
@@ -88,6 +94,48 @@ function checkCatchUpMode() {
   assert.deepEqual([last.punctures, last.penaltyUntil], [1, 1500], 'le dernier : faute comptée, aucun blocage');
   replayKey(racing, last, 'b', 1600);
   assert.equal(last.typed, 2, 'le dernier retape tout de suite');
+}
+
+// Un poste et le serveur jouent la même course en rattrapage : le poste ne voit les autres qu'avec retard,
+// et départage les égalités à sa façon. Le joueur doit vivre la crevaison que le serveur a décidée,
+// celle que voient tous les autres postes, sans qu'une seule de ses frappes soit perdue en route.
+async function checkClientMatchesServer() {
+  const { createCar, stepRace, pressKey, adoptRemoteCar } = await loadSimulation();
+  const text = 'abcdefghij';
+  const play = (clientTyped, serverTyped, clientDistances) => {
+    const rules = { text, startAt: 0, punctureSeconds: 2, punctureMode: 'rattrapage' };
+    const server = { ...rules, cars: serverTyped.map((typed, i) => ({ id: i ? `rival${i}` : 'me', typed, punctures: 0, penaltyUntil: 0, penaltySpan: 0, finished: false, finishTime: 0, unranked: false })) };
+    const client = { ...rules, countdown: Infinity, time: 0, cars: server.cars.map(({ id }, i) => Object.assign(createCar({ id, lane: i * 3 }), { typed: clientTyped[i], distance: clientDistances[i] })) };
+    const [me, serverMe] = [client.cars[0], server.cars[0]];
+    let now = 10000;
+    stepRace(client, now, 0, 'me');
+    const press = (key) => {
+      if (pressKey(client, me, key) !== 'locked') replayKey(server, serverMe, key, now);
+      adoptRemoteCar(me, JSON.parse(JSON.stringify(serverMe)), 'me');
+    };
+    const wait = (seconds) => {
+      for (let step = 0; step < Math.round(seconds * 100); step++) stepRace(client, (now += 10), 0.01, 'me');
+    };
+    return { me, serverMe, press, wait, serverPenalty: () => Math.max(0, (serverMe.penaltyUntil - now) / 1000) };
+  };
+
+  // Le poste voit encore le rival derrière lui (5 s), le serveur le sait déjà devant (0 s).
+  const late = play([3, 2], [3, 4], [0, 0]);
+  late.press('#');
+  late.wait(0.5);
+  assert.equal(late.me.penalty, late.serverPenalty(), `crevaison du joueur : ${late.me.penalty} s sur son poste, ${late.serverPenalty()} s pour le serveur et les autres postes`);
+  late.press('d');
+  assert.equal(late.me.typed, late.serverMe.typed, 'frappe acceptée des deux côtés');
+
+  // Égalité : le poste départageait par la distance animée, le serveur n'en a pas.
+  const tied = play([3, 3], [3, 3], [10, 12]);
+  tied.press('#');
+  assert.equal(tied.me.penaltySpan, tied.serverMe.penaltySpan, `à égalité, même durée prévue sur le poste (${tied.me.penaltySpan} s) qu'au serveur (${tied.serverMe.penaltySpan} s)`);
+  for (let i = 0; i < 12; i++) {
+    tied.wait(0.7);
+    tied.press(text[tied.me.typed]);
+  }
+  assert.deepEqual([tied.me.typed, tied.me.punctures], [tied.serverMe.typed, tied.serverMe.punctures], `progression : ${tied.me.typed} sur le poste, ${tied.serverMe.typed} au serveur`);
 }
 
 function checkPlausibility() {
@@ -343,6 +391,7 @@ checkPunctureRule()
   .then(checkCustomTextRules)
   .then(checkServerReplay)
   .then(checkCatchUpMode)
+  .then(checkClientMatchesServer)
   .then(checkPlausibility)
   .then(checkTexts)
   .then(checkNetworkRace)
