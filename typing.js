@@ -21,12 +21,13 @@ function ranking(race) {
 }
 
 // Durée de crevaison : fixe, ou « rattrapage » (premier = max, dernier = 0, linéaire entre les deux).
+const catchUpMaxSeconds = 5;
 function punctureDuration(race, car) {
   if (race.punctureMode !== 'rattrapage') return race.punctureSeconds;
   const count = race.cars.length;
-  if (count <= 1) return race.punctureSeconds;
+  if (count <= 1) return catchUpMaxSeconds;
   const rank = ranking(race).indexOf(car);
-  return Math.round(race.punctureSeconds * (count - 1 - rank) / (count - 1) * 10) / 10;
+  return Math.round(catchUpMaxSeconds * (count - 1 - rank) / (count - 1) * 10) / 10;
 }
 
 function typeCharacter(race, car, character) {
@@ -47,4 +48,4 @@ function typeCharacter(race, car, character) {
   return 'hit';
 }
 
-if (typeof module !== 'undefined') module.exports = { ranking, punctureDuration, normalizeKey, matchesKey, typeCharacter, customTextMin, customTextMax, normalizeCustomText };
+if (typeof module !== 'undefined') module.exports = { catchUpMaxSeconds, ranking, punctureDuration, normalizeKey, matchesKey, typeCharacter, customTextMin, customTextMax, normalizeCustomText };

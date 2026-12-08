@@ -74,16 +74,16 @@ function checkServerReplay() {
 
 function checkCatchUpMode() {
   const makeRace = (mode, max, typed) => ({ text: 'abcdefghij', startAt: 1000, punctureSeconds: max, punctureMode: mode, cars: typed.map((count) => ({ typed: count, punctures: 0, penaltyUntil: 0, finished: false, finishTime: 0, unranked: false })) });
-  const five = makeRace('rattrapage', 5, [8, 6, 4, 2, 0]);
+  const five = makeRace('rattrapage', 2, [8, 6, 4, 2, 0]);
   assert.deepEqual(five.cars.map((car) => punctureDuration(five, car)), [5, 3.8, 2.5, 1.3, 0], 'rattrapage : linéaire du premier au dernier, au dixième');
-  const solo = makeRace('rattrapage', 3, [0]);
-  assert.equal(punctureDuration(solo, solo.cars[0]), 3, 'seul en course : durée max');
+  const solo = makeRace('rattrapage', 2, [0]);
+  assert.equal(punctureDuration(solo, solo.cars[0]), 5, 'seul en course : durée max');
   const fixed = makeRace('fixe', 3, [8, 0]);
   assert.deepEqual(fixed.cars.map((car) => punctureDuration(fixed, car)), [3, 3], 'mode fixe inchangé');
   const racing = makeRace('rattrapage', 2, [5, 1]);
   const [leader, last] = racing.cars;
   replayKey(racing, leader, '#', 1500);
-  assert.equal(leader.penaltyUntil, 3500, 'le premier prend la durée max');
+  assert.equal(leader.penaltyUntil, 6500, 'le premier prend la durée max');
   replayKey(racing, last, '#', 1500);
   assert.deepEqual([last.punctures, last.penaltyUntil], [1, 1500], 'le dernier : faute comptée, aucun blocage');
   replayKey(racing, last, 'b', 1600);

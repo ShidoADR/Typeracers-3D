@@ -2375,7 +2375,7 @@ function updateTypingPanel(focus, spectating) {
   element('remainingText').textContent = text.slice(Math.max(wordEnd, focus.typed + 1));
   element('typingProgress').firstElementChild.style.width = `${(100 * focus.typed) / text.length}%`;
   element('typingLabel').textContent = focus.typed >= text.length * 0.85 ? 'SPRINT FINAL' : 'TAPEZ LE TEXTE';
-  element('typingCount').textContent = `${focus.typed} / ${text.length} · ${race.punctureMode === 'rattrapage' ? `CREVAISON RATTRAPAGE ≤ ${race.punctureSeconds} s` : `CREVAISON ${race.punctureSeconds} s`}`;
+  element('typingCount').textContent = `${focus.typed} / ${text.length} · ${race.punctureMode === 'rattrapage' ? `CREVAISON RATTRAPAGE ≤ ${catchUpMaxSeconds} s` : `CREVAISON ${race.punctureSeconds} s`}`;
   element('typing').classList.toggle('punctured', punctured);
   element('penalty').hidden = !punctured && !spectating;
   element('penalty').classList.toggle('spectating', !punctured);
@@ -2451,7 +2451,7 @@ function updateHostControls(visible, raceExists) {
   for (const button of element('difficulty').querySelectorAll('button[data-seconds]')) markSelected(button, Number(button.dataset.seconds) === punctureSeconds);
   for (const button of element('punctureModes').querySelectorAll('button')) markSelected(button, button.dataset.mode === punctureMode);
   element('punctureHint').hidden = punctureMode !== 'rattrapage';
-  element('punctureHint').textContent = `1er : ${punctureSeconds} s → dernier : 0 s`;
+  element('punctureHint').textContent = `1er : ${catchUpMaxSeconds} s → dernier : 0 s`;
   for (const button of element('hostMaps').querySelectorAll('button')) markSelected(button, maps[button.dataset.map] === activeMap);
   element('startButton').hidden = !isHost;
   element('startButton').textContent = raceExists ? 'Relancer la course' : 'Lancer la course';
