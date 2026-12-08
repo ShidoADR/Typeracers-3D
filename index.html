@@ -2803,6 +2803,9 @@ function enterRoom(requestedRoom) {
     ({ id: ownId, token: ownToken } = JSON.parse(message.data));
     // En solo « perso », le serveur attend le texte (POST, jamais dans l'URL) avant de lancer la course.
     if (requestedRoom === 'solo' && soloText.theme === 'perso') post('/settings', { token: ownToken, textTheme: 'perso', customText: soloText.custom });
+    // Salon créé par le joueur : il en est l'hôte, le salon reprend le thème du menu (perso seulement si le texte est valide).
+    if (requestedRoom === 'new' && soloText.theme === 'poles') post('/settings', { token: ownToken, textTheme: 'poles' });
+    if (requestedRoom === 'new' && soloText.theme === 'perso' && !menuEditor.reason) post('/settings', { token: ownToken, textTheme: 'perso', customText: soloText.custom });
   });
   events.onmessage = (message) => applySnapshot(JSON.parse(message.data));
   events.onerror = () => leaveRoom(ownId ? 'Connexion au serveur perdue.' : 'Impossible de rejoindre cette course (pleine ou fermée).');
