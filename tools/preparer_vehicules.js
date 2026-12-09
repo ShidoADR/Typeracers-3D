@@ -1,6 +1,8 @@
 #!/usr/bin/env node
-// Prépare la moto et la trottinette du jeu à partir des GLB Sketchfab (CC BY 4.0, voir les crédits d'index.html).
-// Usage : node tools/preparer_vehicules.js moto|trottinette source.glb sortie.glb [photo.bmp]
+// Prépare la moto, la trottinette et la F1 du jeu à partir des GLB Sketchfab (CC BY 4.0, voir les crédits d'index.html).
+// Usage : node tools/preparer_vehicules.js moto|trottinette|f1 source.glb sortie.glb [photo.bmp]
+//   (f1 : « Formula 1 » de RED2000, sans texture. Trajet à part, `prepareF1` : voiture à quatre roues `wheel_fl|fr|rl|rr` (l = x > 0),
+//    longueur 5 m, carrosserie grise = « paint », filets cyan et reste en matériaux sombres, aucun maillage jeté.)
 //   (moto : photo.bmp = la texture de couleur du châssis, convertie par `sips -s format bmp`, nécessaire pour la classer)
 // Ce que ça fait, sans dépendance :
 //  - fige les transformations des nœuds dans les sommets, met le véhicule à l'échelle du jeu, sol à y=0, avant vers +z ;
@@ -252,9 +254,57 @@ function writeGlb(file, nodesSpec) {
   return json;
 }
 
+// ---------- F1 : quatre roues nommées d'après leur maillage source (Wheel1..4_*), carrosserie = BrightGrey ----------
+const F1 = {
+  length: 5, // m
+  lift: 0.07, // le bas des pneus à 7 cm de l'origine : le décalage de profondeur de la route en mange sinon quelques centimètres (comme moto)
+  materialOf: (name) => (name.endsWith('BrightGrey_0') ? 'paint' : name.endsWith('Wheels_0') ? 'tire' : name.endsWith('Tires_0') ? 'rim' : 'dark'),
+};
+function prepareF1(meshes, out) {
+  let lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
+  for (const m of meshes) for (let i = 0; i < m.pos.length; i++) { lo[i % 3] = Math.min(lo[i % 3], m.pos[i]); hi[i % 3] = Math.max(hi[i % 3], m.pos[i]); }
+  const scale = F1.length / (hi[2] - lo[2]);
+  const wheelOf = (m) => /^Wheel(\d)_/.exec(m.name)?.[1];
+  // centre de chaque roue : milieu de la boîte de son pneu ; l'échelle et le sol sont pris sur la boîte entière, x recentré sur le milieu des roues
+  const centre = {};
+  for (const m of meshes.filter((m) => wheelOf(m) && m.name.endsWith('Tires_0'))) {
+    const l = [1e9, 1e9, 1e9], h = [-1e9, -1e9, -1e9];
+    for (let i = 0; i < m.pos.length; i++) { l[i % 3] = Math.min(l[i % 3], m.pos[i]); h[i % 3] = Math.max(h[i % 3], m.pos[i]); }
+    centre[wheelOf(m)] = l.map((x, k) => ((x + h[k]) / 2) * scale);
+  }
+  if (Object.keys(centre).length !== 4) throw new Error('F1 : quatre roues Wheel1..4 attendues');
+  const midX = Object.values(centre).reduce((a, c) => a + c[0], 0) / 4;
+  const shift = [-midX, -lo[1] * scale + F1.lift, -((lo[2] + hi[2]) / 2) * scale];
+  const names = {}; // numéro source -> nom de nœud
+  const zs = Object.values(centre).map((c) => c[2]); const midZ = (Math.min(...zs) + Math.max(...zs)) / 2;
+  for (const [n, c] of Object.entries(centre)) { names[n] = `wheel_${c[2] > midZ ? 'f' : 'r'}${c[0] > midX ? 'l' : 'r'}`; for (let k = 0; k < 3; k++) c[k] += shift[k]; }
+  const specs = [{ name: 'body', primitives: [] }, ...Object.entries(names).map(([n, name]) => ({ name, translation: centre[n].map((x) => +x.toFixed(4)), primitives: [], source: n }))];
+  const byNode = (spec) => meshes.filter((m) => (spec.source ? wheelOf(m) === spec.source : !wheelOf(m)));
+  for (const spec of specs) {
+    const origin = spec.source ? centre[spec.source] : [0, 0, 0];
+    const trisByMat = {};
+    for (const m of byNode(spec)) {
+      const material = F1.materialOf(m.name);
+      for (let t = 0; t < m.index.length; t += 3) {
+        const ids = [m.index[t], m.index[t + 1], m.index[t + 2]];
+        const P = ids.map((i) => [0, 1, 2].map((k) => m.pos[i * 3 + k] * scale + shift[k] - origin[k]));
+        (trisByMat[material] ||= []).push({ a: P[0], b: P[1], c: P[2], n: ids.map((i) => [m.nor[i * 3], m.nor[i * 3 + 1], m.nor[i * 3 + 2]]) });
+      }
+    }
+    spec.primitives = Object.entries(trisByMat).map(([material, ts]) => buildPrimitive(ts, material));
+  }
+  writeGlb(out, specs);
+  const count = (p) => p.reduce((n, q) => n + q.index.length / 3, 0);
+  console.log(`${path.basename(out)} : ${specs.map((s) => `${s.name} ${count(s.primitives)}`).join(', ')} ; échelle ${scale.toFixed(4)}, roues`, JSON.stringify(names), 'ancrage', JSON.stringify(shift.map((x) => +x.toFixed(3))));
+}
+
 async function main([kind, source, out, photo]) {
+  if (kind === 'f1' && source && out) {
+    const three = await import(pathToFileURL(path.join(__dirname, '..', 'vendor', 'three', 'build', 'three.module.js')));
+    return prepareF1(loadWorld(source, three), out);
+  }
   const cfg = CONFIG[kind];
-  if (!cfg || !source || !out) throw new Error('usage : preparer_vehicules.js moto|trottinette source.glb sortie.glb [photo.bmp]');
+  if (!cfg || !source || !out) throw new Error('usage : preparer_vehicules.js moto|trottinette|f1 source.glb sortie.glb [photo.bmp]');
   const three = await import(pathToFileURL(path.join(__dirname, '..', 'vendor', 'three', 'build', 'three.module.js')));
   const meshes = loadWorld(source, three).filter((m) => !cfg.drop.some((d) => m.name.includes(d)));
   const photoOf = cfg.classified && photo ? readBmp(photo) : null;

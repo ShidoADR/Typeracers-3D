@@ -22,7 +22,7 @@ const regularityWindow = 30;
 const regularityRatio = 0.05;
 const keyBackdateMs = 1000;
 const palette = [0xff3b1f, 0x2f7bff, 0x2fd67b, 0xffd21a, 0xb04dff, 0x19d3da, 0xff5fa2, 0xf2f2f2, 0xff8c1a, 0x8cff1a, 0x1a3cff, 0x8b5a2b];
-const carModels = ['rallye', 'coupe', 'pickup', 'buggy', 'moto', 'trottinette', 'trex'];
+const carModels = ['rallye', 'coupe', 'pickup', 'buggy', 'f1', 'moto', 'trottinette', 'trex'];
 const mapNames = ['foret', 'ville', 'desert'];
 const textThemes = ['tous', 'poles', 'perso'];
 

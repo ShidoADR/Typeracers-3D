@@ -175,7 +175,7 @@ async function checkNetworkRace() {
   const bao = await join(base, 'Bao', `${ana.roomId}&color=${0xb04dff}&model=buggy`);
   const cy = await join(base, 'Cy', `${ana.roomId}&color=${0xb04dff}&model=fusee`);
   const solo = await join(base, 'Solo', 'solo&map=ville');
-  for (const model of ['moto', 'trottinette']) {
+  for (const model of ['moto', 'trottinette', 'f1']) {
     const rider = await join(base, 'Pilote', `solo&model=${model}`);
     const car = (await get(`/state?room=${rider.roomId}`)).cars.find((c) => c.id === rider.id);
     assert.equal(car.model, model, `le véhicule ${model} est accepté par le serveur`);
