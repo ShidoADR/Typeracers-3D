@@ -383,7 +383,7 @@
         <button value="arcade">Course arcade</button>
       </div>
       <div id="arcadeLevel" role="group" aria-label="Difficulté des bots en arcade"><span class="label">Bots arcade</span><button type="button" data-level="facile">Facile</button><button type="button" data-level="normal">Normal</button><button type="button" data-level="difficile">Difficile</button></div>
-      <div class="hint">Arcade : flèches ou ZQSD · Espace frein à main · Maj bonus · Maj+↓ vers l'arrière · E échanger</div>
+      <div class="hint">Arcade : flèches ou ZQSD · Espace frein à main · Maj bonus · Maj+↓ vers l'arrière · E échanger · plaques orange = accélération</div>
       <div id="soloHint" class="hint" hidden></div>
       <div id="roomsTitle" class="label">Courses ouvertes</div>
       <div id="roomList"></div>
@@ -1872,10 +1872,11 @@ function buildCarView(car, index) {
   );
   flame.castShadow = false;
 
-  if (car.name && car.id !== ownId) mesh.add(buildNameLabel(car.name, style.creature?.nameY));
+  const nameLabel = car.name && car.id !== ownId ? buildNameLabel(car.name, style.creature?.nameY) : null;
+  if (nameLabel) mesh.add(nameLabel);
   const pilot = seatPilot(body, style, creature?.saddle);
   scene.add(mesh);
-  return { car, mesh, body, pilot, creature, creatureStyle: style.creature, wheels, dustZ: style.dust && (creature ? -0.5 : Math.min(...wheels.map((wheel) => wheel.parent.position.z - (wheel.userData.radius ?? radius)))) - style.dust.back, radius, frontPivots, lean: style.lean ?? 0, dustStyle: style.dust, dust: style.dust && dustFor(wanted, style.dust), rearLeftWheel: wheels[2] ?? wheels[1], flame, tailLight, pitch: 0, steer: 0, lastSpeed: car.speed, lastHeading: car.heading };
+  return { car, mesh, body, pilot, nameLabel, creature, creatureStyle: style.creature, wheels, dustZ: style.dust && (creature ? -0.5 : Math.min(...wheels.map((wheel) => wheel.parent.position.z - (wheel.userData.radius ?? radius)))) - style.dust.back, radius, frontPivots, lean: style.lean ?? 0, dustStyle: style.dust, dust: style.dust && dustFor(wanted, style.dust), rearLeftWheel: wheels[2] ?? wheels[1], flame, tailLight, pitch: 0, steer: 0, lastSpeed: car.speed, lastHeading: car.heading };
 }
 
 // Nuages de poussière : un par style de véhicule (chacun son gabarit, voir `dust` dans carStyles).
@@ -1932,7 +1933,7 @@ function updateDust(dt) {
 }
 
 // ---- Effets de la course arcade : créés à la demande, tous libérés par clearArcadeFx() (appelé par resetRace) ----
-const arcadeFx = { sparks: null, crates: [], mines: new Map(), rockets: new Map(), effects: [], hitProjectiles: new Set(), shake: 0 };
+const arcadeFx = { sparks: null, pads: [], crates: [], mines: new Map(), rockets: new Map(), effects: [], hitProjectiles: new Set(), shake: 0 };
 const fxShared = {};
 const groundAt = (x, z) => terrainHeight(x, z) + roadLift;
 
@@ -1959,6 +1960,28 @@ function fxAssets() {
     flashGeometry: new THREE.SphereGeometry(1, 16, 12),
     bubbleGeometry: new THREE.SphereGeometry(1, 20, 14),
   });
+  const chevrons = new THREE.CanvasTexture(drawOnCanvas(128, 192, (context) => {
+    context.fillStyle = 'rgba(70, 28, 0, .85)';
+    context.fillRect(0, 0, 128, 192);
+    context.strokeStyle = '#ffb21a';
+    context.lineWidth = 8;
+    context.strokeRect(4, 0, 120, 192);
+    context.lineWidth = 16;
+    context.lineJoin = 'miter';
+    context.strokeStyle = '#ffe14a';
+    for (let i = 0; i < 3; i++) {
+      const y = 28 + i * 62;
+      context.beginPath();
+      context.moveTo(18, y + 34);
+      context.lineTo(64, y);
+      context.lineTo(110, y + 34);
+      context.stroke();
+    }
+  }));
+  chevrons.wrapT = THREE.RepeatWrapping;
+  fxShared.padTexture = chevrons;
+  fxShared.padMaterial = new THREE.MeshBasicMaterial({ map: chevrons, transparent: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, depthWrite: false, toneMapped: false });
+  fxShared.padMaterial.color.setScalar(1.7);
   fxShared.trailMaterial = new THREE.MeshBasicMaterial({ color: 0xffa040, transparent: true, opacity: 0.7, blending: THREE.AdditiveBlending, depthWrite: false });
   return fxShared;
 }
@@ -2043,6 +2066,24 @@ function syncArcadeFx(dt) {
   const assets = fxAssets();
   const now = race.time;
   arcadeFx.shake = Math.max(0, arcadeFx.shake - dt * 2.5);
+  if (!arcadeFx.pads.length && race.boostPads) {
+    arcadeFx.pads = race.boostPads.map((pad) => {
+      const geometry = new THREE.PlaneGeometry(pad.width, pad.length, 2, 6).rotateX(-Math.PI / 2).rotateY(Math.PI);
+      const sin = Math.sin(pad.heading), cos = Math.cos(pad.heading);
+      const position = geometry.attributes.position;
+      for (let i = 0; i < position.count; i++) {
+        const lx = position.getX(i), lz = position.getZ(i);
+        position.setY(i, groundAt(pad.x + lx * cos + lz * sin, pad.z - lx * sin + lz * cos) + 0.06 - groundAt(pad.x, pad.z));
+      }
+      const mesh = new THREE.Mesh(geometry, assets.padMaterial);
+      mesh.position.set(pad.x, groundAt(pad.x, pad.z), pad.z);
+      mesh.rotation.y = pad.heading;
+      mesh.renderOrder = 1;
+      scene.add(mesh);
+      return mesh;
+    });
+  }
+  assets.padTexture.offset.y = -((now * 1.2) % 1);
   if (!arcadeFx.crates.length) {
     arcadeFx.crates = race.pickups.map((pickup) => {
       const group = new THREE.Group();
@@ -2111,6 +2152,8 @@ function syncArcadeFx(dt) {
 }
 
 function clearArcadeFx() {
+  for (const mesh of arcadeFx.pads) { scene.remove(mesh); mesh.geometry.dispose(); }
+  arcadeFx.pads = [];
   for (const crate of arcadeFx.crates) scene.remove(crate.group);
   arcadeFx.crates = [];
   for (const mesh of arcadeFx.mines.values()) { scene.remove(mesh); mesh.material.dispose(); }
@@ -2235,7 +2278,7 @@ function updateCarView(view, time, dt) {
   view.body.position.y = Math.sin(time * 31 + car.lane) * 0.012 * Math.min(1, car.speed / 30);
   for (const pivot of view.frontPivots) pivot.rotation.y = view.steer;
 
-  const turbo = race.arcade ? (race.time < car.boostUntil ? 3 : 0) : turboLevel(car);
+  const turbo = race.arcade ? (race.time < car.boostUntil || race.time < car.padBoostUntil ? 3 : 0) : turboLevel(car);
   view.flame.visible = !view.creature && turbo > 0 && car.speed > 10;
   view.flame.scale.z = turbo * (0.6 + Math.random() * 0.5);
   view.tailLight.emissiveIntensity = punctured ? 4 : 1.2;
@@ -2269,7 +2312,7 @@ function updateCamera(car, dt, snap, drone) {
   camera.position.y = Math.max(camera.position.y, terrainHeight(camera.position.x, camera.position.z) + 1.5);
   camera.lookAt(cameraFocus.set(car.x + sinHeading + shake, y + 1.5 + shake, car.z + cosHeading));
   const speedShare = race.arcade ? clamp(car.speed / arcade.STYLES[car.style].top, 0, 1) : Math.min(car.speed / maxSpeed, 1);
-  const fovGoal = drone ? 50 : 60 + (race.arcade ? 10 : 18) * speedShare + (race.arcade ? (race.time < car.boostUntil ? 9 : 0) : 3 * turboLevel(car));
+  const fovGoal = drone ? 50 : 60 + (race.arcade ? 10 : 18) * speedShare + (race.arcade ? (race.time < car.boostUntil || race.time < car.padBoostUntil ? 9 : 0) : 3 * turboLevel(car));
   camera.fov += (fovGoal - camera.fov) * (snap ? 1 : 1 - Math.exp(-dt * 3));
   camera.updateProjectionMatrix();
   sun.position.set(car.x + 55, y + 74, car.z + 38);
@@ -2358,6 +2401,10 @@ function drawMinimap(cars) {
   const context = minimap.getContext('2d');
   context.clearRect(0, 0, minimap.width, minimap.height);
   context.drawImage(minimapTrack, 0, 0);
+  if (race.arcade && race.boostPads) {
+    context.fillStyle = '#ffb21a';
+    for (const pad of race.boostPads) context.fillRect(toMinimap(pad.x) - 2.5, toMinimap(pad.z) - 2.5, 5, 5);
+  }
   for (const car of cars) {
     context.fillStyle = `#${car.color.toString(16).padStart(6, '0')}`;
     context.beginPath();
@@ -2887,6 +2934,13 @@ function consumeArcadeEvents() {
         if (nearness(event.x, event.z) > 0) arcadeSounds.explosion();
         if (event.id === ownId && !event.blocked) shakeFor(0.7);
         break;
+      case 'boostPad': {
+        const pad = race.boostPads.find((candidate) => candidate.id === event.pad);
+        if (!pad) break;
+        flashEffect(pad.x, pad.z, 2.5, 0xffb030, 0.3);
+        if (event.id === ownId) arcadeSounds.whoosh(1.2);
+        break;
+      }
       case 'shockwave':
         ringEffect(event.x, event.z, event.radius);
         if (nearness(event.x, event.z) > 0) arcadeSounds.whoosh(1.2 * nearness(event.x, event.z));
@@ -3656,13 +3710,43 @@ function resizeComposer() {
 }
 resizeComposer();
 
+// Qualité adaptative : sur un écran Retina (densité 2), GTAO, bloom et SMAA calculent 4 fois plus de pixels et l'image saccade.
+// Si les images durent en moyenne plus de 20 ms sur 2 s, on descend d'un cran (définition, puis GTAO coupé) ; on ne remonte pas pendant la session.
+const qualitySteps = [
+  { ratio: Math.min(devicePixelRatio, 2), gtao: true },
+  { ratio: Math.min(devicePixelRatio, 1.5), gtao: true },
+  { ratio: Math.min(devicePixelRatio, 1.25), gtao: false },
+  { ratio: 1, gtao: false },
+].filter((step, i, steps) => i === 0 || step.ratio !== steps[i - 1].ratio || step.gtao !== steps[i - 1].gtao);
+const slowFrameSeconds = 0.02;
+const frameWatch = { level: 0, total: 0, frames: 0 };
+function watchFrameRate(rawDt, elapsed) {
+  // le chargement des premières secondes et un onglet masqué (rawDt énorme au retour) ne comptent pas
+  if (elapsed < 4 || document.hidden || rawDt > 0.25 || frameWatch.level >= qualitySteps.length - 1) return;
+  frameWatch.total += rawDt;
+  frameWatch.frames++;
+  if (frameWatch.total < 2) return;
+  const slow = frameWatch.total / frameWatch.frames > slowFrameSeconds;
+  frameWatch.total = 0;
+  frameWatch.frames = 0;
+  if (!slow) return;
+  const { ratio, gtao } = qualitySteps[++frameWatch.level];
+  renderer.setPixelRatio(ratio);
+  composer.setPixelRatio(ratio);
+  renderer.setSize(innerWidth, innerHeight);
+  resizeComposer();
+  gtaoPass.enabled = gtao;
+}
+
 applyMap(chosenMap);
 
 const clock = new THREE.Clock();
 let lastFocus = null;
 
 renderer.setAnimationLoop(() => {
-  const dt = Math.min(clock.getDelta(), 0.05);
+  const rawDt = clock.getDelta();
+  const dt = Math.min(rawDt, 0.05);
+  watchFrameRate(rawDt, clock.elapsedTime);
   const raceExists = race.startAt > 0;
   if (race.arcade) {
     arcade.stepArcade(race, { [ownId]: arcade.arcadeInputFromKeys(driveKeys) }, dt);
@@ -3684,6 +3768,12 @@ renderer.setAnimationLoop(() => {
   const spectating = raceExists && focus.id !== ownId;
   updateCamera(focus, dt, cameraNeedsSnap, spectating);
   cameraNeedsSnap = false;
+  // un nom collé à la caméra (voiture qui double, se fait doubler) couvrirait l'écran : il s'efface sous 14 m
+  for (const { nameLabel, mesh } of carViews) {
+    if (!nameLabel) continue;
+    nameLabel.material.opacity = clamp((camera.position.distanceTo(mesh.position) - 7) / 7, 0, 1);
+    nameLabel.visible = nameLabel.material.opacity > 0;
+  }
   if (!element('menu').hidden) frameShowroom(focus, clock.elapsedTime);
   else if (ownId && !raceExists) shiftViewAside(element('lobbyPanel').getBoundingClientRect().right);
   else camera.clearViewOffset();

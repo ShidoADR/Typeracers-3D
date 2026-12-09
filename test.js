@@ -720,9 +720,116 @@ async function checkArcadeCombat() {
     '| événements', JSON.stringify(run1.log.reduce((m, e) => ({ ...m, [e.type]: (m[e.type] || 0) + 1 }), {})));
 }
 
+async function checkBoostPads() {
+  const { buildTrack, trackWidth } = await loadSimulation();
+  const track = buildTrack();
+  const { STYLES } = arcade;
+  const top = STYLES.rallye.top;
+  const make = (drivers, opts = {}) => arcade.createArcadeRace({ track, trackWidth, drivers, ...opts });
+  const sixBots = Object.keys(STYLES).slice(0, 6).map((style, i) => ({ id: `b${i}`, style }));
+
+  // Plaques : nombre, dans la piste, loin des caisses et de la grille, déterministes, champs attendus
+  const race = make(sixBots);
+  const pads = race.boostPads;
+  assert.equal(pads.length, arcade.BOOST_PADS_PER_LAP);
+  assert.deepEqual(pads, make(sixBots).boostPads, 'plaques déterministes');
+  console.log('arcade plaques (index/décalage) :', pads.map((q) => `${q.index}/${q.lateral}`).join(' '));
+  pads.forEach((q, i) => {
+    assert.deepEqual(Object.keys(q).sort(), ['heading', 'id', 'index', 'lateral', 'length', 'width', 'x', 'z']);
+    assert.equal(q.id, i);
+    assert.ok(Math.abs(q.lateral) + q.width / 2 <= trackWidth / 2, `plaque ${i} dans la piste`);
+    assert.ok(race.pickups.every((k) => Math.hypot(k.x - q.x, k.z - q.z) >= 25), `plaque ${i} loin des caisses`);
+    assert.ok(race.cars.every((c) => Math.hypot(c.x - q.x, c.z - q.z) >= 40), `plaque ${i} loin de la grille`);
+  });
+  assert.ok(new Set(pads.map((q) => q.lateral)).size >= 3, 'décalages variés');
+
+  // Une voiture sur une plaque au milieu d'une longue ligne droite
+  const probe = make([{ id: 'p' }]);
+  let straight = 0, bestK = Infinity;
+  for (let i = 0; i < probe.count; i++) {
+    let k = 0;
+    for (let j = 0; j < 80; j++) k = Math.max(k, probe.curvature[(i + j) % probe.count]);
+    if (k < bestK) { bestK = k; straight = i; }
+  }
+  const setup = (speed, style = 'rallye') => {
+    const r = make([{ id: 'a', human: true, style }]);
+    for (let t = 0; t < 3.1 * 60; t++) arcade.stepArcade(r, {}, 1 / 60);
+    const p = r.track.points[straight], t = r.track.tangents[straight], car = r.cars[0];
+    r.boostPads = [{ id: 0, index: straight, lateral: 0, x: p.x, z: p.z, heading: Math.atan2(t.x, t.z), width: 4, length: 6 }];
+    Object.assign(car, { x: p.x, z: p.z, heading: Math.atan2(t.x, t.z), speed, lateralSpeed: 0, trackIndex: straight, prevIndex: straight, cum: straight, progress: straight, lateral: 0 });
+    return r;
+  };
+  const drive = (r, input, seconds, pin = false) => {
+    const log = [], events = [];
+    for (let t = 0; t < Math.round(seconds * 60); t++) {
+      arcade.stepArcade(r, { a: input }, 1 / 60);
+      if (pin) r.cars[0].speed = 0; // maintenue sur la plaque
+      log.push(r.cars[0].speed); events.push(...r.events);
+    }
+    return { log, events };
+  };
+  const full = { throttle: 1, brake: 0, steer: 0, handbrake: false };
+  // Sans plaque : jamais au-dessus de la vitesse max. Avec : poussée ~1,2 s, puis retour à la vitesse max.
+  let r = setup(top);
+  r.boostPads = [];
+  assert.ok(Math.max(...drive(r, full, 2).log) <= top + 1e-6);
+  r = setup(top);
+  let { log, events } = drive(r, full, 4);
+  const hits = events.filter((e) => e.type === 'boostPad');
+  assert.deepEqual(hits.map((e) => [e.id, e.pad]), [['a', 0]], 'un seul déclenchement, événement {id, pad}');
+  const at = (s) => log[Math.round(s * 60) - 1];
+  assert.ok(Math.max(...log) > top * 1.12 && Math.max(...log) <= top * arcade.PAD_TOP + 1e-6, `poussée (${Math.max(...log)})`);
+  assert.ok(at(1.0) > top * 1.05, `encore poussée à 1 s (${at(1.0)})`);
+  assert.ok(at(3.5) <= top + 0.01, `retour à la vitesse max (${at(3.5)})`);
+  assert.ok(r.cars[0].padBoostUntil > 0 && r.cars[0].boostUntil === 0, 'champ distinct de la nitro');
+
+  // Voiture maintenue sur la plaque : re-déclenchement toutes les 1 s au plus
+  r = setup(0);
+  ({ events } = drive(r, full, 3.5, true));
+  const times = events.filter((e) => e.type === 'boostPad').map((e) => e.time);
+  assert.ok(times.length >= 3 && times.length <= 4, `re-déclenchements (${times})`);
+  for (let i = 1; i < times.length; i++) assert.ok(times[i] - times[i - 1] >= arcade.PAD_RETRIGGER - 1e-6, `pas avant 1 s (${times})`);
+
+  // Nitro + plaque : le maximum, jamais le produit
+  r = setup(top * 1.3);
+  r.cars[0].boostUntil = r.time + 5;
+  ({ log } = drive(r, full, 2.5));
+  assert.ok(Math.max(...log) <= top * arcade.NITRO_TOP + 1e-6 && Math.max(...log) > top * 1.3, `plafond nitro (${Math.max(...log)})`);
+
+  // Épave et arrivée : aucun effet
+  for (const state of ['wrecked', 'finished']) {
+    r = setup(0);
+    r.cars[0][state] = true;
+    r.cars[0].wreckUntil = Infinity;
+    ({ events } = drive(r, full, 1));
+    assert.ok(!events.some((e) => e.type === 'boostPad') && r.cars[0].padBoostUntil === 0, `${state} : rien`);
+  }
+
+  // Bots : plus de plaques en difficile qu'en facile, course toujours sur la piste, et plus rapide que sans plaques
+  const play = (difficulty, seed, withPads = true) => {
+    const g = make(sixBots, { seed, difficulty });
+    if (!withPads) g.boostPads = [];
+    let taken = 0;
+    for (let t = 0; t < 500 * 60 && !g.over; t++) {
+      arcade.stepArcade(g, {}, 1 / 60);
+      taken += g.events.filter((e) => e.type === 'boostPad').length;
+      for (const car of g.cars) assert.ok(Math.abs(car.lateral) <= trackWidth / 2 + 1e-6);
+    }
+    assert.ok(g.cars.every((car) => car.finished));
+    return { taken, mean: g.cars.reduce((sum, car) => sum + car.finishTime, 0) / g.cars.length };
+  };
+  const taken = { facile: 0, normal: 0, difficile: 0 };
+  for (const seed of [3, 4, 5]) for (const level of Object.keys(taken)) taken[level] += play(level, seed).taken;
+  assert.ok(taken.difficile > taken.normal && taken.normal > taken.facile, `plaques prises ${JSON.stringify(taken)}`);
+  const withPads = play('normal', 3), without = play('normal', 3, false);
+  assert.ok(withPads.mean < without.mean, `les plaques accélèrent (${withPads.mean} < ${without.mean})`);
+  console.log('arcade plaques prises par les bots (6 bots, 3 tours, seeds 3-5) :', JSON.stringify(taken), '| normal seed 3 :', without.mean.toFixed(1), '->', withPads.mean.toFixed(1), 's');
+}
+
 checkPunctureRule()
   .then(checkArcade)
   .then(checkArcadeCombat)
+  .then(checkBoostPads)
   .then(checkStats)
   .then(checkKeyNormalization)
   .then(checkCustomTextRules)

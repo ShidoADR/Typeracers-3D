@@ -7,8 +7,8 @@
 // lateral (décalage signé au centre, positif vers r de la piste), lap, lapsDone, progress, lapTimes, bestLap,
 // finished/finishTime, wallImpact (dernier choc, m/s).
 // Étapes 2-3 : health (0-100), wrecked/wreckUntil (épave), ghostUntil (sans collision), bonuses (2 max),
-// boostUntil, shieldUntil, hitAt/hitKind (dernier effet subi : 'fusee' | 'mine' | 'onde', pour l'animation).
-// Course : pickups (caisses), mines, projectiles. Tous les « Until/At » sont en race.time (s).
+// boostUntil (nitro), padBoostUntil (plaque d'accélération), padReadyAt ({ [idPlaque]: s } prochain déclenchement), shieldUntil, hitAt/hitKind (dernier effet subi : 'fusee' | 'mine' | 'onde', pour l'animation).
+// Course : pickups (caisses), boostPads (plaques au sol {id,index,lateral,x,z,heading,width,length}), mines, projectiles. Tous les « Until/At » sont en race.time (s).
 const arcade = (() => {
   // ---- Réglages (tout se calibre ici) ----
   const STEP = 1 / 120;            // pas fixe de la physique, en s
@@ -45,12 +45,12 @@ const arcade = (() => {
   const WALL_HIT_MIN = 2;          // m/s de vitesse normale pour émettre l'événement
   const WALL_HIT_COOLDOWN = 0.3;   // s entre deux événements d'une même voiture
   // Bots
-  // Niveaux : speed = facteur sur la vitesse visée (plafond 1,03 du max), margin = part du yaw disponible que le bot ose
+  // Niveaux : pad = probabilité qu'un bot vise une plaque donnée ; speed = facteur sur la vitesse visée (plafond 1,03 du max), margin = part du yaw disponible que le bot ose
   // utiliser, react = facteur de réactivité du volant, delay = facteur sur le délai entre deux usages de bonus. 'normal' = base.
   const DIFFICULTIES = {
-    facile: { speed: 0.88, margin: 0.64, react: 0.85, delay: 1.5 },
-    normal: { speed: 1, margin: 0.74, react: 1, delay: 1 },
-    difficile: { speed: 1.05, margin: 0.8, react: 1.1, delay: 0.7 },
+    facile: { speed: 0.88, margin: 0.64, react: 0.85, delay: 1.5, pad: 0.3 },
+    normal: { speed: 1, margin: 0.74, react: 1, delay: 1, pad: 0.6 },
+    difficile: { speed: 1.05, margin: 0.8, react: 1.1, delay: 0.7, pad: 0.9 },
   };
   const BOT_LOOK_MIN = 12;         // m d'anticipation
   const BOT_LOOK_MAX = 55;
@@ -82,6 +82,22 @@ const arcade = (() => {
   const NITRO_TOP = 1.35;          // × vitesse max
   const NITRO_ACCEL = 1.8;         // × accélération
   const OVERSPEED_DECAY = 12;      // m/s² : retour doux sous la vitesse max après la nitro
+  // Plaques d'accélération : poussée courte, le maximum avec la nitro s'applique (jamais le produit)
+  const BOOST_PADS_PER_LAP = 6;
+  const PAD_WIDTH = 4, PAD_LENGTH = 6;       // m, dans le repère de la plaque (longueur le long de la piste)
+  const PAD_LATERALS = [-4, 4, 0];           // m, décalage latéral par plaque, en boucle : il faut aller les chercher
+  const PAD_HORIZON = 25, PAD_BEHIND = 6;    // échantillons (~77 m devant, ~19 m derrière) dont la courbure moyenne note un emplacement : de quoi s'aligner
+  const PAD_PICKUP_GAP = 25;                 // m minimum entre une plaque et une caisse
+  const PAD_GRID_BEHIND = 60, PAD_GRID_AFTER = 20; // m de piste interdits autour de la ligne de départ (grille)
+  const PAD_TIME = 1.2;                      // s de poussée
+  const PAD_TOP = 1.25;                      // × vitesse max
+  const PAD_ACCEL = 3;                       // × accélération
+  const PAD_RETRIGGER = 1;                   // s avant qu'une même voiture re-déclenche la même plaque
+  const BOT_PAD_RANGE = 60;                  // m : distance à laquelle un bot repère une plaque
+  const BOT_PAD_MAX_K = 0.006;               // courbure max entre le bot et la plaque pour la viser
+  const BOT_PAD_LINEUP = 25, BOT_PAD_EXIT = 20, BOT_PAD_INWARD = 0.6; // m avant la plaque où le bot se redresse, m visés au-delà, part du décalage gardée
+  const BOT_PAD_CLEAR = 1.2;                 // m de marge entre un bot et le bord d'une plaque qu'il évite
+  const BOT_PAD_SLOPE = 0.15;                // décalage latéral max par m d'approche (pas de braquage brutal)
   const SHIELD_TIME = 6;
   const REPAIR_AMOUNT = 50;
   const MINE_LIFE = 30, MINE_ARM = 0.5, MINE_RADIUS = 2, MINE_DAMAGE = 35;
@@ -213,7 +229,7 @@ const arcade = (() => {
         lateral: 0, lapsDone: 0, lap: 1, cum: 0, progress: 0, lapStart: 0, lapTimes: [], bestLap: null,
         finished: false, finishTime: 0, wallImpact: 0, wallCooldown: 0, lastInput: idle(),
         health: MAX_HEALTH, wrecked: false, wreckUntil: 0, ghostUntil: 0, carCooldown: 0,
-        bonuses: [], boostUntil: 0, shieldUntil: 0, pickReadyAt: 0, hitAt: -Infinity, hitKind: null,
+        bonuses: [], boostUntil: 0, padBoostUntil: 0, padReadyAt: {}, shieldUntil: 0, pickReadyAt: 0, hitAt: -Infinity, hitKind: null,
         fireHeld: false, swapHeld: false, pending: { fire: false, back: false, swap: false },
       };
       locate(race, car);
@@ -227,6 +243,7 @@ const arcade = (() => {
           react: (0.75 + 0.25 * rng()) * level.react, steerCmd: 0,
           offsetPhase: rng() * 6.28, offsetFreq: 0.15 + 0.2 * rng(), offsetAmp: 1 + (BOT_OFFSET_MAX - 1) * rng(),
           delay: (BOT_DELAY_MIN + BOT_DELAY_SPAN * rand()) * level.delay, readyAt: 0,
+          padChance: level.pad, padSeed: Math.imul(seed + 1, 0x9E3779B1) ^ Math.imul(i + 1, 0x85EBCA6B), // sans tirage : le flux des bots reste celui d'avant
         };
       }
       race.cars.push(car);
@@ -239,25 +256,108 @@ const arcade = (() => {
         race.pickups.push({ id: race.pickups.length, row: r, index: i, x: c.x + -t.z * off, z: c.z + t.x * off, active: true, respawnAt: 0 });
       }
     }
+    race.boostPads = placeBoostPads(race);
     return race;
+  }
+
+  // Plaques : un emplacement par sixième de tour, celui dont la piste est la plus droite sur l'horizon qui suit,
+  // hors grille et à PAD_PICKUP_GAP des caisses. Déterministe : ne dépend que de la piste.
+  function placeBoostPads(race) {
+    const { track, count: n, spacing, pickups } = race;
+    const pads = [];
+    for (let k = 0; k < BOOST_PADS_PER_LAP; k++) {
+      let best = -1, bestScore = Infinity;
+      for (let i = Math.floor(n * k / BOOST_PADS_PER_LAP); i < Math.floor(n * (k + 1) / BOOST_PADS_PER_LAP); i++) {
+        const fromLine = i * spacing > track.length / 2 ? i * spacing - track.length : i * spacing; // m signés depuis la ligne
+        if (fromLine > -PAD_GRID_BEHIND && fromLine < PAD_GRID_AFTER) continue;
+        const c = track.points[i], t = track.tangents[i], lat = PAD_LATERALS[k % PAD_LATERALS.length];
+        const x = c.x + -t.z * lat, z = c.z + t.x * lat;
+        if (pickups.some((q) => Math.hypot(q.x - x, q.z - z) < PAD_PICKUP_GAP)) continue;
+        let score = 0;
+        for (let j = -PAD_BEHIND; j <= PAD_HORIZON; j++) score += race.curvature[(i + j + n) % n];
+        if (score < bestScore) { bestScore = score; best = i; }
+      }
+      if (best < 0) continue;
+      const c = track.points[best], t = track.tangents[best], lateral = PAD_LATERALS[k % PAD_LATERALS.length];
+      pads.push({
+        id: pads.length, index: best, lateral, x: c.x + -t.z * lateral, z: c.z + t.x * lateral,
+        heading: Math.atan2(t.x, t.z), width: PAD_WIDTH, length: PAD_LENGTH,
+      });
+    }
+    return pads;
+  }
+
+  // Facteurs de poussée d'une voiture : le plus fort de la nitro et de la plaque, jamais leur produit.
+  function boostFactors(race, car) {
+    const nitro = car.boostUntil > race.time, pad = car.padBoostUntil > race.time;
+    return {
+      active: nitro || pad,
+      top: Math.max(nitro ? NITRO_TOP : 1, pad ? PAD_TOP : 1),
+      accel: Math.max(nitro ? NITRO_ACCEL : 1, pad ? PAD_ACCEL : 1),
+    };
+  }
+
+  // Plaque visée par un bot : la prochaine à moins de BOT_PAD_RANGE m (jusqu'à son bord d'entrée), tirée selon la
+  // difficulté (déterministe par plaque et par bot) et atteignable sans braquage brutal. Rend la plaque ou null.
+  const wantsPad = (bot, pad) => makeRng((bot.padSeed ^ Math.imul(pad.id + 1, 0xC2B2AE35)) >>> 0)() < bot.padChance;
+
+  // Plaque non voulue sur la trajectoire (à moins de BOT_PAD_RANGE m, à portée latérale) : décalage latéral qui la contourne
+  // par le côté du centre de la piste, ou null. Sans lui, la difficulté ne changerait presque rien : on roule dessus par hasard.
+  function botAvoidPad(race, car) {
+    const n = race.count;
+    for (const pad of race.boostPads) {
+      let d = (((pad.index - car.trackIndex) % n) + n) % n;
+      if (d > n / 2) d -= n;
+      const ahead = d * race.spacing;
+      if (ahead < -PAD_LENGTH / 2 || ahead > BOT_PAD_RANGE || wantsPad(car.bot, pad)) continue;
+      if (Math.abs(pad.lateral - car.lateral) < PAD_WIDTH / 2 + BOT_PAD_CLEAR) return pad.lateral + (pad.lateral > 0 ? -1 : 1) * (PAD_WIDTH / 2 + BOT_PAD_CLEAR);
+    }
+    return null;
+  }
+
+  function botPad(race, car) {
+    const n = race.count;
+    for (const pad of race.boostPads) {
+      let d = (((pad.index - car.trackIndex) % n) + n) % n;
+      if (d > n / 2) d -= n;
+      const ahead = d * race.spacing;
+      if (ahead < PAD_LENGTH / 2 || ahead > BOT_PAD_RANGE) continue;
+      if (!wantsPad(car.bot, pad)) continue;
+      if (Math.abs(pad.lateral - car.lateral) > BOT_PAD_SLOPE * Math.max(ahead, 0) + PAD_WIDTH / 2) continue;
+      let maxK = 0; // pas de décalage dans un virage : la piste doit être droite jusqu'à la plaque
+      for (let j = 0; j <= Math.max(d, 0); j++) maxK = Math.max(maxK, race.curvature[(car.trackIndex + j) % n]);
+      if (maxK > BOT_PAD_MAX_K) continue;
+      return pad;
+    }
+    return null;
   }
 
   // Entrée d'un bot : même contrat que le joueur, analogique (throttle/brake/steer dans [-1, 1]).
   function botInput(race, car) {
     const bot = car.bot, st = STYLES[car.style], n = race.count, sp = race.spacing;
     const speed = Math.max(0, car.speed);
-    const offset = clamp(Math.sin(bot.offsetPhase + race.time * bot.offsetFreq) * bot.offsetAmp,
+    const pad = botPad(race, car); // en approche d'une plaque voulue : on vise la plaque elle-même, puis trajectoire ordinaire
+    const afterPad = race.boostPads.some((p) => (car.padReadyAt[p.id] || 0) > race.time); // sorti d'une plaque : se recentrer
+    const avoid = pad || afterPad ? null : botAvoidPad(race, car);
+    const offset = afterPad ? 0 : avoid !== null ? avoid : clamp(Math.sin(bot.offsetPhase + race.time * bot.offsetFreq) * bot.offsetAmp,
       -BOT_OFFSET_MAX, BOT_OFFSET_MAX);
     const look = clamp(BOT_LOOK_MIN + speed * BOT_LOOK_TIME, BOT_LOOK_MIN, BOT_LOOK_MAX);
     const target = pointAt(race, car.trackIndex + look / sp);
-    const tx = target.x + -target.tz * offset, tz = target.z + target.tx * offset;
+    let aimX = target.x + -target.tz * offset, aimZ = target.z + target.tx * offset;
+    if (pad) { // de loin on vise la plaque ; de près, un point au-delà et vers le centre : on la traverse déjà redressé
+      const ahead = (((pad.index - car.trackIndex) % n) + n) % n * sp;
+      const q = ahead > BOT_PAD_LINEUP ? null : pointAt(race, pad.index + BOT_PAD_EXIT / sp);
+      aimX = q ? q.x + -q.tz * pad.lateral * BOT_PAD_INWARD : pad.x;
+      aimZ = q ? q.z + q.tx * pad.lateral * BOT_PAD_INWARD : pad.z;
+    }
+    const tx = aimX, tz = aimZ;
     const err = wrapAngle(Math.atan2(tx - car.x, tz - car.z) - car.heading);
     const wanted = clamp(-err * BOT_STEER_GAIN, -1, 1);
     bot.steerCmd += (wanted - bot.steerCmd) * Math.min(1, STEP * 14 * bot.react);
     // Vitesse sûre : v·k <= marge · yaw(v)  =>  (k/F)v² + k·v - marge·Y = 0
     const yawMax = YAW_RATE * st.yaw * bot.margin;
     const boosted = car.boostUntil > race.time;
-    let limit = st.top * bot.speedFrac * (boosted ? NITRO_TOP : 1), maxK = 0;
+    let limit = st.top * bot.speedFrac * boostFactors(race, car).top, maxK = 0;
     for (let d = 0; d <= BOT_BRAKE_HORIZON; d += sp * 3) {
       const k = race.curvature[(car.trackIndex + Math.round(d / sp)) % n];
       maxK = Math.max(maxK, k);
@@ -306,13 +406,13 @@ const arcade = (() => {
 
   function integrate(race, car, input) {
     const h = STEP, st = STYLES[car.style];
-    const boosted = car.boostUntil > race.time, top = st.top * (boosted ? NITRO_TOP : 1);
+    const boost = boostFactors(race, car), boosted = boost.active, top = st.top * boost.top;
     const brake = clamp(input.brake || 0, 0, 1);
     const throttle = boosted && brake === 0 ? 1 : clamp(input.throttle || 0, 0, 1);
     const steerIn = clamp(input.steer || 0, -1, 1), hb = !!input.handbrake;
     car.steer += (steerIn - car.steer) * Math.min(1, h * (Math.abs(steerIn) < Math.abs(car.steer) ? STEER_RETURN : STEER_RESPONSE));
     let vf = car.speed, vl = car.lateralSpeed;
-    if (throttle > 0) vf += (vf < 0 ? BRAKE_DECEL : st.accel * (1 - vf / top) * (boosted ? NITRO_ACCEL : 1)) * throttle * h;
+    if (throttle > 0) vf += (vf < 0 ? BRAKE_DECEL : st.accel * (1 - vf / top) * boost.accel) * throttle * h;
     if (brake > 0) vf = vf > 0 ? Math.max(0, vf - BRAKE_DECEL * brake * h) : Math.max(-REVERSE_MAX, vf - REVERSE_ACCEL * brake * h);
     if (throttle === 0 && brake === 0) vf -= Math.sign(vf) * Math.min(Math.abs(vf), (COAST_DRAG * Math.abs(vf) + ROLL_RESISTANCE) * h);
     if (hb && vf > 0) vf = Math.max(0, vf - HANDBRAKE_DRAG * h);
@@ -400,7 +500,7 @@ const arcade = (() => {
     car.health = Math.max(0, car.health - amount);
     emit(race, { type: 'damage', id: car.id, amount, source, by });
     if (car.health <= 0) {
-      car.wrecked = true; car.wreckUntil = race.time + WRECK_TIME; car.boostUntil = 0;
+      car.wrecked = true; car.wreckUntil = race.time + WRECK_TIME; car.boostUntil = 0; car.padBoostUntil = 0;
       emit(race, { type: 'wrecked', id: car.id });
     }
     return true;
@@ -523,6 +623,21 @@ const arcade = (() => {
       car.bonuses.push(bonus);
       if (car.bot) car.bot.readyAt = Math.max(car.bot.readyAt, race.time + car.bot.delay * 0.5);
       emit(race, { type: 'pickup', id: car.id, bonus, crate: k.id });
+    }
+  }
+
+  // Plaques : le centre de la voiture, dans le repère de la plaque, doit être dans son rectangle.
+  function collectPads(race) {
+    for (const car of race.cars) {
+      if (!canInteract(car)) continue;
+      for (const pad of race.boostPads) {
+        if (race.time < (car.padReadyAt[pad.id] || 0)) continue;
+        const ps = Math.sin(pad.heading), pc = Math.cos(pad.heading), dx = car.x - pad.x, dz = car.z - pad.z;
+        if (Math.abs(dx * ps + dz * pc) > pad.length / 2 || Math.abs(dx * -pc + dz * ps) > pad.width / 2) continue;
+        car.padBoostUntil = race.time + PAD_TIME;
+        car.padReadyAt[pad.id] = race.time + PAD_RETRIGGER;
+        emit(race, { type: 'boostPad', id: car.id, pad: pad.id });
+      }
     }
   }
 
@@ -658,6 +773,7 @@ const arcade = (() => {
     if (race.started) {
       collisions(race);
       collectPickups(race);
+      collectPads(race);
       updateMines(race);
       updateProjectiles(race);
     }
@@ -672,7 +788,7 @@ const arcade = (() => {
   // race.events est vidé puis rempli : { type: 'go' | 'wallHit' | 'lap' | 'finish' | 'over'
   //   | 'carHit' {a,b,intensity} | 'damage' {id,amount,source,by} | 'wrecked' {id} | 'respawn' {id}
   //   | 'pickup' {id,bonus,crate} | 'bonusUsed' {id,bonus,back} | 'projectileHit' {id,owner,kind,projectile,x,z,blocked}
-  //   | 'mineHit' {id,owner,x,z,blocked} | 'shockwave' {id,x,z,radius} | 'shieldBlock' {id} | 'boost' {id}, time, ... }.
+  //   | 'mineHit' {id,owner,x,z,blocked} | 'shockwave' {id,x,z,radius} | 'shieldBlock' {id} | 'boost' {id} | 'boostPad' {id,pad}, time, ... }.
   function stepArcade(race, inputs, dt) {
     race.events = [];
     if (race.over) return race;
@@ -697,6 +813,7 @@ const arcade = (() => {
   return {
     createArcadeRace, stepArcade, arcadeRanking, arcadeInputFromKeys, STYLES, DIFFICULTIES, STEP, COUNTDOWN, BOT_GRACE,
     BONUSES, MAX_BONUSES, MAX_HEALTH, NITRO_TOP, WRECK_TIME, GHOST_TIME, PICKUP_RESPAWN, SHOCK_RADIUS,
+    BOOST_PADS_PER_LAP, PAD_TIME, PAD_TOP, PAD_RETRIGGER, PAD_WIDTH, PAD_LENGTH,
   };
 })();
 
