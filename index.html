@@ -71,6 +71,14 @@
   #speedometer.turbo { border-color: var(--accent); box-shadow: 0 0 28px rgba(255, 122, 26, .55); }
   #speedometer.turbo #combo { color: var(--accent); }
   #speedometer.turbo #comboBar i { background: var(--accent); }
+  #bestLap { top: calc(var(--edge) + 66px); left: 50%; transform: translateX(-50%); padding: 4px 14px; font-size: 18px; letter-spacing: 2px; font-variant-numeric: tabular-nums; color: var(--muted); }
+  #arcadeSlots[hidden] { display: none; }
+  #hud.arcade #typing, #hud.arcade #combo, #hud.arcade #progress:empty { display: none; }
+  #arcadeSlots { position: absolute; bottom: var(--edge); left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 8px; }
+  #healthBar { position: static; width: 260px; height: 16px; padding: 3px; }
+  #healthBar i { display: block; height: 100%; width: 100%; background: var(--good); }
+  #bonusSlots { display: flex; gap: 10px; }
+  .bonusSlot { position: static; width: 56px; height: 56px; }
   #minimap { bottom: var(--edge); left: var(--edge); padding: 6px; }
   #speedometer { bottom: var(--edge); right: var(--edge); width: 230px; }
   #gauge { position: relative; display: grid; place-content: center; width: 150px; height: 150px; margin: 0 auto; text-align: center; }
@@ -100,6 +108,7 @@
   #banner.punctured { padding: 0 0 .06em; font-size: 64px; letter-spacing: 8px; color: #fff; text-shadow: 0 2px 10px rgba(0, 0, 0, .5); background: linear-gradient(90deg, transparent, rgba(255, 45, 45, .9) 18%, rgba(255, 45, 45, .9) 82%, transparent); animation: none; }
   #banner:not(.punctured) { top: 0; bottom: 0; display: grid; place-items: center; font-size: clamp(140px, 40vh, 420px); background: radial-gradient(ellipse at center, rgba(8, 10, 16, .78), transparent 70%); animation: countPulse 1s ease-out; }
   #banner:empty { display: none; }
+  #banner.wide:not(.punctured) { font-size: clamp(56px, 12vh, 130px); letter-spacing: 6px; white-space: nowrap; }
   @keyframes countPulse { 0% { transform: scale(1.5); opacity: 0; } 18% { transform: scale(1); opacity: 1; } 100% { transform: scale(.92); opacity: .85; } }
   #toast { position: absolute; top: 50%; width: 100%; text-align: center; font-size: 44px; font-weight: 900; letter-spacing: 2px; text-shadow: 0 4px 18px rgba(0, 0, 0, .7); opacity: 0; }
   #toast.show { animation: toast 1.6s ease-out; }
@@ -192,6 +201,7 @@
   [data-map="desert"] { --thumb: radial-gradient(ellipse at 30% 115%, #c9732f 0 45%, transparent 46%), radial-gradient(ellipse at 85% 125%, #a85a22 0 50%, transparent 51%), linear-gradient(180deg, #f0b46c, #f7d9a0); }
   .modes { display: grid; grid-template-columns: 1.3fr 1fr; gap: var(--gap); }
   :is(.modes, #roomList) button { border: 1px solid var(--line); border-radius: var(--radius); background: rgba(255, 255, 255, .08); font-weight: 700; letter-spacing: .08em; text-transform: uppercase; cursor: pointer; transition: transform .15s, background .15s; }
+  .modes button[value="arcade"] { grid-column: 1 / -1; }
   .modes button { min-height: 54px; padding: 8px 14px; font-size: 22px; }
   :is(.modes, #roomList) button:hover:not(:disabled) { background: rgba(255, 255, 255, .2); transform: scale(1.03); }
   #joinForm .modes .primary { border: 0; background: var(--accent); color: #111; }
@@ -306,6 +316,7 @@
 <div id="hud" hidden>
   <div id="rank" class="panel"><div id="place"><b>P</b><span id="position">1</span><small id="carCount">/5</small></div><div id="progress">0 %</div></div>
   <div id="timer" class="panel">0:00.00</div>
+  <div id="bestLap" class="panel" hidden></div>
   <ol id="leaderboard" class="panel"></ol>
   <canvas id="minimap" class="panel" width="190" height="190"></canvas>
   <div id="speedometer" class="panel"><div id="gauge"><span id="wordsPerMinute">0</span><small>mots/min</small></div><div id="combo"><span id="comboLabel"></span><div id="comboBar"><i></i></div></div></div>
@@ -314,6 +325,10 @@
     <div id="typingHeader"><span id="typingLabel">TAPEZ LE TEXTE</span><span id="typingCount"></span></div>
     <div id="penalty" hidden></div>
     <div id="typingBody"><span id="typedText"></span><span id="currentWord"><span id="wordTyped"></span><span id="currentCharacter"></span><span id="wordRest"></span></span><span id="remainingText"></span></div>
+  </div>
+  <div id="arcadeSlots" hidden>
+    <div id="healthBar" class="panel" hidden><i></i></div>
+    <div id="bonusSlots"><span class="panel bonusSlot" hidden></span><span class="panel bonusSlot" hidden></span></div>
   </div>
   <div id="banner"></div>
   <div id="toast"></div>
@@ -354,6 +369,7 @@
       <div class="modes">
         <button class="primary" value="new">Ouvrir une course</button>
         <button value="solo">Jouer en solo</button>
+        <button value="arcade">Course arcade</button>
       </div>
       <div id="soloHint" class="hint" hidden></div>
       <div id="roomsTitle" class="label">Courses ouvertes</div>
@@ -428,7 +444,7 @@
     <table id="resultRows"></table>
     <aside id="debrief" aria-label="Ton bilan"></aside>
   </div>
-  <div class="hint"><kbd>Échap</kbd> — retour au menu</div>
+  <div id="resultHint" class="hint"><kbd>Échap</kbd> — retour au menu</div>
 </div>
 
 <div id="mirrorFrame" hidden></div>
@@ -470,6 +486,7 @@
 
 <script src="/typing.js"></script>
 <script src="/stats.js"></script>
+<script src="/arcade.js"></script>
 <script id="simulation">
 const trackWidth = 16;
 const sidewalkEnd = trackWidth / 2 + 4.5;
@@ -1933,7 +1950,9 @@ function updateCarView(view, time, dt) {
   view.lastHeading = car.heading;
   const ease = 1 - Math.exp(-dt * 8);
   view.pitch += (clamp(-acceleration * 0.004, -0.06, 0.08) - view.pitch) * ease;
-  view.steer += (clamp(turnRate * 0.6, -0.45, 0.45) - view.steer) * ease;
+  // arcade : roues avant braquées d'après le volant lissé de la simulation (steer > 0 = droite = cap qui diminue, donc rotation négative) ; frappe : déduit du lacet
+  const steerGoal = race.arcade ? -car.steer * 0.45 : clamp(turnRate * 0.6, -0.45, 0.45);
+  view.steer += (steerGoal - view.steer) * ease;
   // deux-roues : tout le véhicule (roues et pilote compris) s'incline vers l'intérieur du virage ; voitures : léger roulis de la caisse seule
   if (view.lean) mesh.rotation.z += view.steer * view.lean;
   view.body.rotation.set(view.pitch, 0, view.lean ? 0 : view.steer * 0.12);
@@ -1962,14 +1981,15 @@ function updateCamera(car, dt, snap, drone) {
   const sinHeading = Math.sin(car.heading) * lookAhead;
   const cosHeading = Math.cos(car.heading) * lookAhead;
   const y = terrainHeight(car.x, car.z);
-  const shake = !drone && car.penalty > (car.penaltySpan || race.punctureSeconds) - 0.4 ? (Math.random() - 0.5) * 0.5 : 0;
+  const shake = !drone && !race.arcade && car.penalty > (car.penaltySpan || race.punctureSeconds) - 0.4 ? (Math.random() - 0.5) * 0.5 : 0;
   const backHeading = drone ? car.heading + Math.sin(race.time * 0.2) * 0.6 : car.heading;
   const backDistance = drone ? 24 : 10;
   cameraGoal.set(car.x - Math.sin(backHeading) * backDistance, y + (drone ? 34 : 4.4), car.z - Math.cos(backHeading) * backDistance);
   camera.position.lerp(cameraGoal, snap ? 1 : 1 - Math.exp(-dt * (drone ? 2 : 4.5)));
   camera.position.y = Math.max(camera.position.y, terrainHeight(camera.position.x, camera.position.z) + 1.5);
   camera.lookAt(cameraFocus.set(car.x + sinHeading + shake, y + 1.5 + shake, car.z + cosHeading));
-  const fovGoal = drone ? 50 : 60 + 18 * Math.min(car.speed / maxSpeed, 1) + 3 * turboLevel(car);
+  const speedShare = race.arcade ? clamp(car.speed / arcade.STYLES[car.style].top, 0, 1) : Math.min(car.speed / maxSpeed, 1);
+  const fovGoal = drone ? 50 : 60 + 18 * speedShare + 3 * turboLevel(car);
   camera.fov += (fovGoal - camera.fov) * (snap ? 1 : 1 - Math.exp(-dt * 3));
   camera.updateProjectionMatrix();
   sun.position.set(car.x + 55, y + 74, car.z + 38);
@@ -2434,7 +2454,81 @@ const completion = (car) => `${Math.floor((100 * car.typed) / race.text.length)}
 const colorDot = (car) => `<i style="background:${cssColor(car.color)}"></i>`;
 const medals = ['🥇', '🥈', '🥉'];
 
+const arcadeBanner = { text: '', until: 0 };
+const arcadeLapLabel = (car) => `TOUR ${Math.min(car.lap, race.laps)}/${race.laps}`;
+
+function arcadeHud(focus) {
+  const order = arcade.arcadeRanking(race);
+  const hud = element('hud');
+  hud.classList.add('arcade');
+  hud.classList.remove('turbo', 'hit');
+  element('position').textContent = order.indexOf(focus) + 1;
+  element('carCount').textContent = `/${race.cars.length}`;
+  element('progress').textContent = arcadeLapLabel(focus);
+  element('timer').textContent = formatTime(focus.finished ? focus.finishTime : race.time);
+  element('bestLap').hidden = false;
+  element('bestLap').textContent = `MEILLEUR TOUR ${focus.bestLap === null ? '—' : formatTime(focus.bestLap)}`;
+  const kmh = Math.round(Math.abs(focus.speed) * 3.6);
+  element('wordsPerMinute').textContent = kmh;
+  element('gauge').querySelector('small').textContent = 'km/h';
+  element('speedometer').style.setProperty('--speed', Math.min(1, kmh / (arcade.STYLES[focus.style].top * 3.6)));
+  element('speedometer').classList.remove('turbo');
+  element('arcadeSlots').hidden = true; // étape suivante : jauge de vie (#healthBar) et deux cases de bonus (.bonusSlot), à afficher et remplir ici
+  announceCountdown();
+  const banner = element('banner');
+  banner.classList.remove('punctured');
+  if (race.countdown > 0) {
+    banner.classList.remove('wide');
+    setBanner(Math.ceil(race.countdown));
+  } else {
+    banner.classList.add('wide');
+    setBanner(race.time < arcadeBanner.until ? arcadeBanner.text : '');
+  }
+  setHtmlIfChanged(element('leaderboard'), order.map((car, i) => `<li data-id="${escapeHtml(car.id)}" class="${car.id === ownId ? 'player' : ''}"><b>${i + 1}</b>${colorDot(car)}${escapeHtml(car.name)}<em>${car.finished ? formatTime(car.finishTime) : `T${Math.min(car.lap, race.laps)}/${race.laps}`}</em></li>`).join(''));
+  element('leaderboard').classList.remove('selectable');
+  drawMinimap(race.cars.map((car) => ({ ...car, isPlayer: car.id === ownId })));
+
+  element('results').hidden = !focus.finished;
+  if (element('results').hidden) return;
+  element('debrief').hidden = true;
+  element('resultHint').innerHTML = '<kbd>Entrée</kbd> — rejouer · <kbd>Échap</kbd> — retour au menu';
+  const place = order.indexOf(focus) + 1;
+  element('resultTitle').innerHTML = place === 1 ? '<span>VICTOIRE</span>' : `${place}<span>e</span> PLACE`;
+  setHtmlIfChanged(element('resultRows'), `<tr><th></th><th>PILOTE</th><th>TEMPS</th><th>MEILLEUR TOUR</th></tr>${order.map((car, i) => `<tr class="${car.id === ownId ? 'player' : ''}"><td>${car.finished && medals[i] ? medals[i] : i + 1}</td><td>${colorDot(car)}${escapeHtml(car.name)}</td><td>${car.finished ? formatTime(car.finishTime) : '—'}</td><td>${car.bestLap === null ? '—' : formatTime(car.bestLap)}</td></tr>`).join('')}`);
+}
+
+// Point unique où les événements de la simulation arcade sont consommés (une fois par image, juste après stepArcade).
+// Étape suivante : brancher ici les chocs (wallHit : son, étincelles, dégâts), bonus et épaves.
+function consumeArcadeEvents() {
+  const own = ownCar();
+  for (const event of race.events) {
+    switch (event.type) {
+      case 'go':
+        Object.assign(arcadeBanner, { text: 'PARTEZ !', until: race.time + 1 });
+        break;
+      case 'lap':
+        if (event.id !== ownId) break;
+        showToast(`TOUR ${event.lap} · ${formatTime(event.lapTime)}${event.best ? ' · MEILLEUR TOUR !' : ''}`, event.best ? 'gain' : 'turbo');
+        if (event.lap === race.laps - 1) Object.assign(arcadeBanner, { text: 'DERNIER TOUR', until: race.time + 2 });
+        playTone(event.best ? 988 : 660, 0.2);
+        break;
+      case 'finish':
+        if (event.id !== ownId) break;
+        [523, 659, 784, 1047].forEach((frequency, i) => playTone(frequency, 0.3, i * 0.12));
+        if (arcade.arcadeRanking(race)[0] === own) launchConfetti();
+        break;
+      default: // wallHit, over : rien pour l'instant
+    }
+  }
+}
+
 function updateHud(focus) {
+  if (race.arcade) return arcadeHud(focus);
+  element('hud').classList.remove('arcade');
+  element('bestLap').hidden = true;
+  element('gauge').querySelector('small').textContent = 'mots/min';
+  element('debrief').hidden = false;
+  element('resultHint').innerHTML = '<kbd>Échap</kbd> — retour au menu';
   const order = ranking(race);
   const focusTime = focus.finished ? focus.finishTime : race.time;
   const speed = typingSpeed(focus, focusTime);
@@ -2563,7 +2657,9 @@ function playStep(out, loudness) {
 }
 
 const referenceCharsPerSecond = 5; // 60 mots/min, à 5 caractères le mot
-const speedRatio = (car) => Math.min(car.speed / ((referenceCharsPerSecond * track.length) / race.text.length), 1);
+const speedRatio = (car) => (race.arcade
+  ? clamp(Math.abs(car.speed) / arcade.STYLES[car.style].top, 0, 1)
+  : Math.min(car.speed / ((referenceCharsPerSecond * track.length) / race.text.length), 1));
 const gearCount = 5;
 const gearFloor = 0.35;
 const gearRevs = (ratio) => {
@@ -2910,6 +3006,7 @@ function resetRace() {
   carViews = [];
   element('confetti').innerHTML = '';
   race = { text: '', startAt: 0, countdown: Infinity, time: 0, cars: [] };
+  driveKeys.clear();
   pendingKeys = [];
   sentKeys = 0;
   raceLog = { hitTimes: [], punctures: [] };
@@ -2953,6 +3050,39 @@ function enterRoom(requestedRoom) {
   events.onerror = () => leaveRoom(ownId ? 'Connexion au serveur perdue.' : 'Impossible de rejoindre cette course (pleine ou fermée).');
 }
 
+const arcadeBotNames = ['Léo Marchetti', 'Inès Duval', 'Tomás Ribeiro', 'Yuki Tanaka', 'Maëlle Girard', 'Karim Benali', 'Sofia Lindqvist', 'Hugo Delmas', 'Zoé Carpentier', 'Nils Andersen'];
+const shuffled = (list) => list.map((item) => [Math.random(), item]).sort((a, b) => a[0] - b[0]).map(([, item]) => item);
+
+// Course arcade : entièrement locale (aucun serveur). `race` devient la course d'arcade.js, marquée `arcade`,
+// avec des valeurs neutres pour les champs de frappe que lisent les vues (crevaison, série, distance).
+function startArcade() {
+  if (!sound) startEngineSound();
+  resetRace();
+  element('menu').hidden = true;
+  document.activeElement.blur();
+  element('connection').textContent = '';
+  const name = element('pilotName').value.trim() || 'Pilote';
+  try { localStorage.setItem('pilotName', name); } catch {}
+  const styles = Object.keys(carStyles);
+  const colors = shuffled(skinColors.filter((color) => color !== skin.color));
+  const neutral = { lane: 0, distance: 0, typed: 0, punctures: 0, penalty: 0, penaltySpan: 0, streak: 0, mistake: '' };
+  const drivers = [{ id: 'player', name, color: skin.color, style: skin.model, model: skin.model, human: true, ...neutral }];
+  shuffled(arcadeBotNames).slice(0, 5).forEach((botName, i) => {
+    const style = styles[Math.floor(Math.random() * styles.length)];
+    drivers.push({ id: `bot${i + 1}`, name: botName, color: colors[i], style, model: style, ...neutral });
+  });
+  race = arcade.createArcadeRace({ track, drivers, laps: 3, trackWidth, seed: Math.floor(Math.random() * 2 ** 31) });
+  Object.assign(race, { arcade: true, startAt: 1, text: '' });
+  ownId = 'player';
+  carViews = race.cars.map(buildCarView);
+  feedback = { level: 0, place: null, placeAt: 0 };
+  Object.assign(arcadeBanner, { text: '', until: 0 });
+  announcedSecond = null;
+  element('confetti').innerHTML = '';
+  element('toast').className = '';
+  cameraNeedsSnap = true;
+}
+
 async function refreshRooms() {
   if (!element('menu').hidden) {
     try {
@@ -2972,7 +3102,9 @@ setInterval(refreshRooms, 2000);
 
 element('joinForm').addEventListener('submit', (event) => {
   event.preventDefault();
-  enterRoom(event.submitter ? event.submitter.value : 'new');
+  const choice = event.submitter ? event.submitter.value : 'new';
+  if (choice === 'arcade') startArcade();
+  else enterRoom(choice);
 });
 
 element('leaderboard').addEventListener('click', (event) => {
@@ -2998,10 +3130,26 @@ function pressEscape() {
   }, 2000);
 }
 
+// Course arcade : touches de conduite enfoncées (event.code), vidées si la fenêtre perd le focus.
+const driveKeys = new Set();
+const drivingCodes = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space']);
+addEventListener('keyup', (event) => driveKeys.delete(event.code));
+addEventListener('blur', () => driveKeys.clear());
+
 addEventListener('keydown', (event) => {
   resumeSound();
   if (!event.isTrusted) return;
   if (event.target.closest?.('input, textarea, select, [contenteditable]')) return;
+  if (race.arcade) {
+    if (event.code === 'Escape') return event.repeat ? undefined : pressEscape();
+    if (event.code === 'Enter') {
+      if (!event.repeat && ownCar()?.finished) startArcade();
+    } else if (drivingCodes.has(event.code) && !event.ctrlKey && !event.metaKey) {
+      event.preventDefault();
+      driveKeys.add(event.code);
+    }
+    return;
+  }
   if (event.code === 'Escape' && events) return event.repeat ? undefined : pressEscape();
   if (!ownId) return;
   if (event.code === 'Enter') {
@@ -3058,7 +3206,10 @@ let lastFocus = null;
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.05);
   const raceExists = race.startAt > 0;
-  if (raceExists) stepRace(race, Date.now() + clockOffset, dt, ownId);
+  if (race.arcade) {
+    arcade.stepArcade(race, { [ownId]: arcade.arcadeInputFromKeys(driveKeys) }, dt);
+    consumeArcadeEvents();
+  } else if (raceExists) stepRace(race, Date.now() + clockOffset, dt, ownId);
   for (const view of carViews) updateCarView(view, race.time, dt);
   updateDust(dt);
   attractView.mesh.visible = !raceExists;
@@ -3080,7 +3231,7 @@ renderer.setAnimationLoop(() => {
   element('lobby').hidden = !ownId || raceExists;
   if (raceExists) updateHud(focus);
   else updateLobby();
-  updateHostControls(Boolean(ownId) && (!raceExists || focus.finished), raceExists);
+  updateHostControls(Boolean(ownId) && !race.arcade && (!raceExists || focus.finished), raceExists);
   if (sound) {
     updateListener();
     for (const view of carViews) updateVehicleSound(view, dt);

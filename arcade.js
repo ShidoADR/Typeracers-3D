@@ -1,0 +1,693 @@
+// Course arcade : logique pure et déterministe (ni THREE ni DOM), partagée client / tests.
+// Global unique `arcade` dans le navigateur, module.exports sous Node.
+//
+// Repère : cap h, avant f = (sin h, cos h), droite r = (-cos h, sin h) (= tangent × haut, comme la caméra).
+// Braquer à droite (steer > 0) fait DIMINUER le cap. Les voitures portent x, z, heading, speed (signée,
+// le long du cap), lateralSpeed (selon r), steer (braquage lissé, -1..1, pour les roues avant), trackIndex,
+// lateral (décalage signé au centre, positif vers r de la piste), lap, lapsDone, progress, lapTimes, bestLap,
+// finished/finishTime, wallImpact (dernier choc, m/s).
+// Étapes 2-3 : health (0-100), wrecked/wreckUntil (épave), ghostUntil (sans collision), bonuses (2 max),
+// boostUntil, shieldUntil, hitAt/hitKind (dernier effet subi : 'fusee' | 'mine' | 'onde', pour l'animation).
+// Course : pickups (caisses), mines, projectiles. Tous les « Until/At » sont en race.time (s).
+const arcade = (() => {
+  // ---- Réglages (tout se calibre ici) ----
+  const STEP = 1 / 120;            // pas fixe de la physique, en s
+  const MAX_FRAME = 0.1;           // un dt plus grand est tronqué
+  const COUNTDOWN = 3;             // s avant le départ
+  const DEFAULT_LAPS = 3;
+  const DEFAULT_TRACK_WIDTH = 16;
+  const BOT_GRACE = 15;            // s après l'arrivée du premier humain avant de clore la course
+  const SEARCH_RADIUS = 24;        // échantillons testés de part et d'autre du dernier index
+  const START_SETBACK = 3;         // échantillons derrière la ligne (comme placeOnTrack)
+  const GRID_ROW_GAP = 9;          // m entre rangées
+  const GRID_SIDE = 3.2;           // m de décalage latéral de la quinconce
+  const GRID_STAGGER = 4;          // m de recul de la file de droite
+  // Moteur et freins
+  const BRAKE_DECEL = 38;          // m/s²
+  const REVERSE_ACCEL = 14;
+  const REVERSE_MAX = 12;
+  const COAST_DRAG = 0.22;         // 1/s, relâché
+  const ROLL_RESISTANCE = 1.2;     // m/s²
+  const HANDBRAKE_DRAG = 7;        // m/s²
+  // Direction
+  const YAW_RATE = 1.95;           // rad/s plein braquage à basse vitesse
+  const STEER_FULL_SPEED = 5;      // m/s : en dessous, le braquage s'estompe jusqu'à 0 à l'arrêt
+  const STEER_FALLOFF = 32;        // m/s : yaw divisé par 1 + v/ce nombre
+  const STEER_RESPONSE = 7;        // 1/s, vers la consigne
+  const STEER_RETURN = 11;         // 1/s, retour au centre
+  const GRIP = 9;                  // 1/s, amortissement de la vitesse latérale
+  const HANDBRAKE_GRIP = 1.1;      // idem frein à main : la voiture glisse
+  const HANDBRAKE_YAW = 1.35;
+  // Bords
+  const WALL_RESTITUTION = 0.3;
+  const WALL_SCRUB = 0.9;          // perte de vitesse = SCRUB × sinus de l'angle d'impact
+  const WALL_ALIGN = 0.35;         // part du cap recalée sur la piste, × sinus d'impact
+  const WALL_HIT_MIN = 2;          // m/s de vitesse normale pour émettre l'événement
+  const WALL_HIT_COOLDOWN = 0.3;   // s entre deux événements d'une même voiture
+  // Bots
+  const BOT_MARGIN = 0.74;          // part du yaw disponible que le bot ose utiliser
+  const BOT_LOOK_MIN = 12;         // m d'anticipation
+  const BOT_LOOK_MAX = 55;
+  const BOT_LOOK_TIME = 0.6;       // s de vitesse en anticipation
+  const BOT_BRAKE_HORIZON = 160;   // m scrutés pour la courbure à venir
+  const BOT_OFFSET_MAX = 3.5;      // m de décalage latéral maximal
+  const BOT_STEER_GAIN = 2.6;
+  // Dégâts et épave
+  const MAX_HEALTH = 100;
+  const WALL_DMG_MIN = 10;         // m/s de vitesse normale sous lesquels un bord ne coûte rien
+  const WALL_DMG_RATE = 0.67;      // dégâts par m/s au-dessus (55 m/s de front = 30)
+  const CAR_HIT_MIN = 6;           // m/s d'approche normale sous lesquels un contact ne coûte rien
+  const CAR_HIT_DMG = 0.5;         // dégâts par m/s au-dessus, × facteur de masse
+  const CAR_HIT_EVENT = 2;         // m/s pour émettre carHit
+  const CAR_HIT_COOLDOWN = 0.3;    // s entre deux carHit d'une même voiture
+  const CAR_RESTITUTION = 0.4;
+  const CAR_SPIN = 0.02;           // rad par (m · m/s) de moment du choc : la voiture pivote au choc
+  const CAR_SPIN_MAX = 0.3;
+  const WRECK_TIME = 3;            // s d'épave
+  const GHOST_TIME = 2;            // s sans collision après réapparition
+  // Bonus
+  const MAX_BONUSES = 2;
+  const PICKUP_ROWS = 4;           // rangées par tour
+  const PICKUP_SPREAD = 0.25;      // écart entre caisses, × largeur de piste
+  const PICKUP_RADIUS = 2;
+  const PICKUP_RESPAWN = 6;
+  const PICKUP_COOLDOWN = 0.5;     // s entre deux ramassages d'une même voiture
+  const NITRO_TIME = 2.5;
+  const NITRO_TOP = 1.35;          // × vitesse max
+  const NITRO_ACCEL = 1.8;         // × accélération
+  const OVERSPEED_DECAY = 12;      // m/s² : retour doux sous la vitesse max après la nitro
+  const SHIELD_TIME = 6;
+  const REPAIR_AMOUNT = 50;
+  const MINE_LIFE = 30, MINE_ARM = 0.5, MINE_RADIUS = 2, MINE_DAMAGE = 35;
+  const MINE_SLOW = 0.4;           // part de vitesse conservée
+  const MINE_SPIN = 1.4;           // rad de tête-à-queue
+  const ROCKET_SPEED = 90, ROCKET_LIFE = 3, ROCKET_RANGE = 150, ROCKET_DAMAGE = 40;
+  const ROCKET_CONE = 0.82;        // cos du demi-angle de visée (~35°)
+  const ROCKET_TURN = 4;           // rad/s
+  const ROCKET_LOOK = 30;          // m de piste visés d'avance
+  const ROCKET_HIT = 1.5;          // m, + demi-largeur de la cible
+  const ROCKET_SLOW = 0.4;
+  const SHOCK_RADIUS = 12, SHOCK_DAMAGE = 15, SHOCK_PUSH = 20;
+  // Tirage : poids [premier, dernier] selon le rang
+  const BONUS_WEIGHTS = {
+    nitro: [1, 3.5], bouclier: [3.5, 1], reparation: [2, 2], mine: [3.5, 1], fusee: [1, 3.5], onde: [2, 2],
+  };
+  const BONUSES = Object.keys(BONUS_WEIGHTS);
+  // Bots et bonus
+  const BOT_NITRO_K = 0.006;       // courbure maximale de l'horizon pour lancer la nitro
+  const BOT_ROCKET_RANGE = 80, BOT_MINE_RANGE = 30, BOT_SHOCK_RANGE = 10, BOT_REPAIR_BELOW = 50;
+  const BOT_SHIELD_MEAN = 8;       // s : bouclier tiré au hasard en moyenne toutes les 8 s
+  const BOT_DELAY_MIN = 1.2, BOT_DELAY_SPAN = 2; // s entre deux usages, propre à chaque bot
+  // Modèles : top = vitesse max (m/s), accel (m/s², pente à l'arrêt), yaw/grip = facteurs, half = demi-largeur, mass = masse relative (collisions).
+  const STYLES = {
+    rallye:     { top: 55, accel: 22, yaw: 1.00, grip: 1.00, half: 1.0, mass: 1 },
+    coupe:      { top: 57, accel: 21, yaw: 0.97, grip: 0.97, half: 1.0, mass: 0.95 },
+    pickup:     { top: 53, accel: 21, yaw: 0.97, grip: 1.03, half: 1.1, mass: 1.25 },
+    buggy:      { top: 54, accel: 23, yaw: 1.03, grip: 0.95, half: 1.0, mass: 0.85 },
+    f1:         { top: 58, accel: 23, yaw: 1.03, grip: 1.05, half: 0.9, mass: 0.7 },
+    moto:       { top: 55, accel: 24, yaw: 1.06, grip: 0.95, half: 0.5, mass: 0.45 },
+    trottinette:{ top: 50, accel: 22, yaw: 1.10, grip: 1.00, half: 0.5, mass: 0.3 },
+    trex:       { top: 52, accel: 20, yaw: 0.97, grip: 1.00, half: 1.2, mass: 2.2 },
+  };
+  const DEFAULT_STYLE = 'rallye';
+
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+  const idle = () => ({ throttle: 0, brake: 0, steer: 0, handbrake: false });
+
+  // PRNG déterministe (mulberry32)
+  function makeRng(seed) {
+    let s = seed >>> 0;
+    return () => {
+      s = (s + 0x6D2B79F5) >>> 0;
+      let t = s;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  // Touches (event.code, positionnel : KeyW/A/S/D = ZQSD en AZERTY) -> entrée de conduite.
+  function arcadeInputFromKeys(pressed) {
+    const has = (code) => (pressed.has ? pressed.has(code) : Array.prototype.includes.call(pressed, code));
+    const fire = has('ShiftLeft') || has('ShiftRight');
+    return {
+      throttle: has('ArrowUp') || has('KeyW') ? 1 : 0,
+      brake: has('ArrowDown') || has('KeyS') ? 1 : 0,
+      steer: (has('ArrowRight') || has('KeyD') ? 1 : 0) - (has('ArrowLeft') || has('KeyA') ? 1 : 0),
+      handbrake: has('Space'),
+      fire: fire,
+      fireBack: fire && (has('ArrowDown') || has('KeyS')),
+      swap: has('KeyE'),
+    };
+  }
+
+  // Position / tangente interpolées à une position fractionnaire d'échantillon.
+  function pointAt(race, position) {
+    const { points, tangents } = race.track;
+    const n = race.count;
+    const i = Math.floor(position);
+    const b = position - i;
+    const p0 = points[((i % n) + n) % n], p1 = points[(((i + 1) % n) + n) % n];
+    const t0 = tangents[((i % n) + n) % n], t1 = tangents[(((i + 1) % n) + n) % n];
+    let tx = t0.x + (t1.x - t0.x) * b, tz = t0.z + (t1.z - t0.z) * b;
+    const len = Math.hypot(tx, tz) || 1;
+    tx /= len; tz /= len;
+    return { x: p0.x + (p1.x - p0.x) * b, z: p0.z + (p1.z - p0.z) * b, tx, tz };
+  }
+
+  // Courbure (1/m) par échantillon : angle entre tangentes à ±3 échantillons.
+  function curvatureTable(track, spacing) {
+    const n = track.points.length;
+    return track.points.map((_, i) => {
+      const a = track.tangents[(i + n - 3) % n], b = track.tangents[(i + 3) % n];
+      return Math.abs(wrapAngle(Math.atan2(b.x, b.z) - Math.atan2(a.x, a.z))) / (6 * spacing);
+    });
+  }
+
+  // Recherche locale du plus proche échantillon, puis décalage latéral signé (+ vers la droite de la piste).
+  function locate(race, car) {
+    const { points } = race.track;
+    const n = race.count;
+    let best = car.trackIndex, bestD = Infinity;
+    for (let k = -SEARCH_RADIUS; k <= SEARCH_RADIUS; k++) {
+      const i = (((car.trackIndex + k) % n) + n) % n;
+      const dx = car.x - points[i].x, dz = car.z - points[i].z;
+      const d = dx * dx + dz * dz;
+      if (d < bestD) { bestD = d; best = i; }
+    }
+    car.trackIndex = best;
+    const t = race.track.tangents[best];
+    car.lateral = (car.x - points[best].x) * -t.z + (car.z - points[best].z) * t.x;
+  }
+
+  function createArcadeRace({ track, drivers, laps = DEFAULT_LAPS, trackWidth = DEFAULT_TRACK_WIDTH, seed = 1 }) {
+    const count = track.points.length;
+    const spacing = track.length / count;
+    const rng = makeRng(seed);
+    const rand = makeRng((seed ^ 0x9E3779B9) >>> 0); // flux séparé : tirages des bonus, bots, tête-à-queue
+    const race = {
+      rand, nextId: 1, pickups: [], mines: [], projectiles: [],
+      track, count, spacing, laps, trackWidth, curvature: curvatureTable(track, spacing),
+      clock: 0, time: 0, countdown: COUNTDOWN, started: false, over: false, acc: 0,
+      events: [], cars: [], humanFinishAt: null,
+    };
+    drivers.forEach((driver, i) => {
+      const style = STYLES[driver.style] ? driver.style : DEFAULT_STYLE;
+      const row = Math.floor(i / 2), side = i % 2 === 0 ? -1 : 1;
+      const back = START_SETBACK * spacing + 6 + row * GRID_ROW_GAP + (side > 0 ? GRID_STAGGER : 0);
+      const p = pointAt(race, -back / spacing);
+      const car = {
+        ...driver, style,
+        x: p.x + -p.tz * side * GRID_SIDE, z: p.z + p.tx * side * GRID_SIDE,
+        heading: Math.atan2(p.tx, p.tz), speed: 0, lateralSpeed: 0, steer: 0,
+        trackIndex: ((Math.round(-back / spacing) % count) + count) % count,
+        lateral: 0, lapsDone: 0, lap: 1, cum: 0, progress: 0, lapStart: 0, lapTimes: [], bestLap: null,
+        finished: false, finishTime: 0, wallImpact: 0, wallCooldown: 0, lastInput: idle(),
+        health: MAX_HEALTH, wrecked: false, wreckUntil: 0, ghostUntil: 0, carCooldown: 0,
+        bonuses: [], boostUntil: 0, shieldUntil: 0, pickReadyAt: 0, hitAt: -Infinity, hitKind: null,
+        fireHeld: false, swapHeld: false, pending: { fire: false, back: false, swap: false },
+      };
+      locate(race, car);
+      car.cum = car.trackIndex > count / 2 ? car.trackIndex - count : car.trackIndex;
+      car.progress = car.cum;
+      car.prevIndex = car.trackIndex;
+      if (!driver.human) {
+        const level = rng();
+        car.bot = {
+          speedFrac: 0.85 + 0.15 * level, react: 0.75 + 0.25 * rng(), steerCmd: 0,
+          offsetPhase: rng() * 6.28, offsetFreq: 0.15 + 0.2 * rng(), offsetAmp: 1 + (BOT_OFFSET_MAX - 1) * rng(),
+          delay: BOT_DELAY_MIN + BOT_DELAY_SPAN * rand(), readyAt: 0,
+        };
+      }
+      race.cars.push(car);
+    });
+    // Caisses : PICKUP_ROWS rangées de 3 par tour, décalées d'un demi-intervalle (loin de la grille).
+    for (let r = 0; r < PICKUP_ROWS; r++) {
+      const i = Math.floor(count * (r + 0.5) / PICKUP_ROWS), t = track.tangents[i], c = track.points[i];
+      for (let k = -1; k <= 1; k++) {
+        const off = k * PICKUP_SPREAD * trackWidth;
+        race.pickups.push({ id: race.pickups.length, row: r, index: i, x: c.x + -t.z * off, z: c.z + t.x * off, active: true, respawnAt: 0 });
+      }
+    }
+    return race;
+  }
+
+  // Entrée d'un bot : même contrat que le joueur, analogique (throttle/brake/steer dans [-1, 1]).
+  function botInput(race, car) {
+    const bot = car.bot, st = STYLES[car.style], n = race.count, sp = race.spacing;
+    const speed = Math.max(0, car.speed);
+    const offset = clamp(Math.sin(bot.offsetPhase + race.time * bot.offsetFreq) * bot.offsetAmp,
+      -BOT_OFFSET_MAX, BOT_OFFSET_MAX);
+    const look = clamp(BOT_LOOK_MIN + speed * BOT_LOOK_TIME, BOT_LOOK_MIN, BOT_LOOK_MAX);
+    const target = pointAt(race, car.trackIndex + look / sp);
+    const tx = target.x + -target.tz * offset, tz = target.z + target.tx * offset;
+    const err = wrapAngle(Math.atan2(tx - car.x, tz - car.z) - car.heading);
+    const wanted = clamp(-err * BOT_STEER_GAIN, -1, 1);
+    bot.steerCmd += (wanted - bot.steerCmd) * Math.min(1, STEP * 14 * bot.react);
+    // Vitesse sûre : v·k <= marge · yaw(v)  =>  (k/F)v² + k·v - marge·Y = 0
+    const yawMax = YAW_RATE * st.yaw * BOT_MARGIN;
+    const boosted = car.boostUntil > race.time;
+    let limit = st.top * bot.speedFrac * (boosted ? NITRO_TOP : 1), maxK = 0;
+    for (let d = 0; d <= BOT_BRAKE_HORIZON; d += sp * 3) {
+      const k = race.curvature[(car.trackIndex + Math.round(d / sp)) % n];
+      maxK = Math.max(maxK, k);
+      const safe = k < 1e-5 ? Infinity
+        : (-k + Math.sqrt(k * k + 4 * (k / STEER_FALLOFF) * yawMax)) / (2 * k / STEER_FALLOFF);
+      limit = Math.min(limit, Math.sqrt(safe * safe + 2 * BRAKE_DECEL * 0.6 * d));
+    }
+    return {
+      throttle: clamp((limit - speed) / 3, 0, 1),
+      brake: clamp((speed - limit) / 4, 0, 1),
+      steer: bot.steerCmd,
+      handbrake: false,
+      ...botAction(race, car, maxK < BOT_NITRO_K && !boosted && speed > 0.75 * st.top),
+    };
+  }
+
+  // Usage des bonus par un bot : au plus un par `delay`, le premier emplacement qui a sa raison d'être.
+  function botAction(race, car, straight) {
+    const bot = car.bot, none = { fire: false, fireBack: false, swap: false };
+    if (!car.bonuses.length || race.time < bot.readyAt) return none;
+    const others = race.cars.filter((c) => c !== car && canInteract(c));
+    const near = (range, front) => others.some((c) => {
+      const dx = c.x - car.x, dz = c.z - car.z, d = Math.hypot(dx, dz);
+      return d <= range && (front === undefined || (dx * Math.sin(car.heading) + dz * Math.cos(car.heading)) / (d || 1) * (front ? 1 : -1) > ROCKET_CONE);
+    });
+    const incoming = () => race.projectiles.some((p) => {
+      const dx = car.x - p.x, dz = car.z - p.z, d = Math.hypot(dx, dz);
+      return p.owner !== car.id && d < 70 && (dx * Math.sin(p.heading) + dz * Math.cos(p.heading)) / (d || 1) > 0.9;
+    });
+    const wants = (b) => ({
+      nitro: () => straight,
+      reparation: () => car.health < BOT_REPAIR_BELOW,
+      fusee: () => !!findTarget(race, car, BOT_ROCKET_RANGE),
+      mine: () => near(BOT_MINE_RANGE, false),
+      bouclier: () => car.shieldUntil <= race.time && (incoming() || race.rand() < STEP / BOT_SHIELD_MEAN),
+      onde: () => near(BOT_SHOCK_RANGE),
+    })[b]();
+    const i = car.bonuses.findIndex(wants);
+    if (i < 0) return none;
+    if (i === 1) return { ...none, swap: true }; // la suivante passe devant, on tire au pas suivant
+    bot.readyAt = race.time + bot.delay;
+    return { ...none, fire: true };
+  }
+
+  function emit(race, event) { race.events.push({ time: race.time, ...event }); }
+
+  function integrate(race, car, input) {
+    const h = STEP, st = STYLES[car.style];
+    const boosted = car.boostUntil > race.time, top = st.top * (boosted ? NITRO_TOP : 1);
+    const brake = clamp(input.brake || 0, 0, 1);
+    const throttle = boosted && brake === 0 ? 1 : clamp(input.throttle || 0, 0, 1);
+    const steerIn = clamp(input.steer || 0, -1, 1), hb = !!input.handbrake;
+    car.steer += (steerIn - car.steer) * Math.min(1, h * (Math.abs(steerIn) < Math.abs(car.steer) ? STEER_RETURN : STEER_RESPONSE));
+    let vf = car.speed, vl = car.lateralSpeed;
+    if (throttle > 0) vf += (vf < 0 ? BRAKE_DECEL : st.accel * (1 - vf / top) * (boosted ? NITRO_ACCEL : 1)) * throttle * h;
+    if (brake > 0) vf = vf > 0 ? Math.max(0, vf - BRAKE_DECEL * brake * h) : Math.max(-REVERSE_MAX, vf - REVERSE_ACCEL * brake * h);
+    if (throttle === 0 && brake === 0) vf -= Math.sign(vf) * Math.min(Math.abs(vf), (COAST_DRAG * Math.abs(vf) + ROLL_RESISTANCE) * h);
+    if (hb && vf > 0) vf = Math.max(0, vf - HANDBRAKE_DRAG * h);
+    vf = Math.max(vf, -REVERSE_MAX);
+    if (vf > top) vf = Math.max(top, vf - OVERSPEED_DECAY * h); // retour doux après la nitro
+    // Rotation du cap : la vitesse du monde est conservée, donc la part latérale naît du braquage.
+    const yaw = YAW_RATE * st.yaw * car.steer * clamp(Math.abs(vf) / STEER_FULL_SPEED, 0, 1)
+      / (1 + Math.abs(vf) / STEER_FALLOFF) * (hb ? HANDBRAKE_YAW : 1) * (vf < 0 ? -1 : 1);
+    let sin = Math.sin(car.heading), cos = Math.cos(car.heading);
+    let vx = vf * sin + vl * -cos, vz = vf * cos + vl * sin;
+    car.heading += -yaw * h;
+    sin = Math.sin(car.heading); cos = Math.cos(car.heading);
+    vf = vx * sin + vz * cos;
+    vl = (vx * -cos + vz * sin) * Math.exp(-GRIP * st.grip * (hb ? HANDBRAKE_GRIP / GRIP : 1) * h);
+    vx = vf * sin + vl * -cos; vz = vf * cos + vl * sin;
+    car.x += vx * h; car.z += vz * h;
+    locate(race, car);
+    // Bords
+    const limit = race.trackWidth / 2 - st.half;
+    if (Math.abs(car.lateral) > limit) {
+      const side = Math.sign(car.lateral), t = race.track.tangents[car.trackIndex];
+      const ox = -t.z * side, oz = t.x * side; // normale sortante
+      const excess = Math.abs(car.lateral) - limit;
+      car.x -= ox * excess; car.z -= oz * excess;
+      car.lateral = side * limit;
+      const speed = Math.hypot(vx, vz);
+      const vn = vx * ox + vz * oz;
+      if (vn > 0) {
+        vx -= (1 + WALL_RESTITUTION) * vn * ox; vz -= (1 + WALL_RESTITUTION) * vn * oz;
+        const sinImpact = speed > 0 ? vn / speed : 0;
+        const keep = 1 - WALL_SCRUB * sinImpact;
+        vx *= keep; vz *= keep;
+        const along = Math.sign(sin * t.x + cos * t.z) || 1;
+        const wallHeading = Math.atan2(t.x * along, t.z * along);
+        car.heading += wrapAngle(wallHeading - car.heading) * WALL_ALIGN * sinImpact;
+        sin = Math.sin(car.heading); cos = Math.cos(car.heading);
+        vf = vx * sin + vz * cos; vl = vx * -cos + vz * sin;
+        car.wallImpact = vn;
+        if (vn > WALL_DMG_MIN) hurt(race, car, (vn - WALL_DMG_MIN) * WALL_DMG_RATE, 'wall');
+        if (vn >= WALL_HIT_MIN && car.wallCooldown <= 0) {
+          car.wallCooldown = WALL_HIT_COOLDOWN;
+          emit(race, { type: 'wallHit', id: car.id, intensity: vn, side });
+        }
+      }
+    }
+    car.speed = vf; car.lateralSpeed = vl;
+  }
+
+  function trackProgress(race, car) {
+    let delta = car.trackIndex - car.prevIndex;
+    if (delta > race.count / 2) delta -= race.count;
+    else if (delta < -race.count / 2) delta += race.count;
+    car.prevIndex = car.trackIndex;
+    car.cum += delta;
+    if (car.cum > car.progress) car.progress = car.cum; // seul le maximum compte : marche arrière et demi-tour sont neutres
+    while (!car.finished && car.progress >= (car.lapsDone + 1) * race.count) {
+      car.lapsDone++;
+      const lapTime = race.time - car.lapStart;
+      car.lapStart = race.time;
+      car.lapTimes.push(lapTime);
+      const isBest = car.bestLap === null || lapTime < car.bestLap;
+      if (isBest) car.bestLap = lapTime;
+      car.lap = Math.min(race.laps, car.lapsDone + 1);
+      emit(race, { type: 'lap', id: car.id, lap: car.lapsDone, lapTime, best: isBest });
+      if (car.lapsDone >= race.laps) {
+        car.finished = true; car.finishTime = race.time;
+        emit(race, { type: 'finish', id: car.id, time: race.time });
+        if (car.human && race.humanFinishAt === null) race.humanFinishAt = race.time;
+      }
+    }
+  }
+
+  // ---- Dégâts, épave, réapparition ----
+  const canInteract = (car) => !car.wrecked && !car.finished;
+  const isGhost = (race, car) => race.time < car.ghostUntil;
+
+  // Rend true si les dégâts passent ; faux si ignorés ou absorbés par le bouclier (le bouclier annule aussi l'effet).
+  function hurt(race, car, amount, source, by) {
+    if (amount <= 0 || !canInteract(car) || isGhost(race, car)) return false;
+    if (car.shieldUntil > race.time) {
+      car.shieldUntil = 0;
+      emit(race, { type: 'shieldBlock', id: car.id });
+      return false;
+    }
+    car.health = Math.max(0, car.health - amount);
+    emit(race, { type: 'damage', id: car.id, amount, source, by });
+    if (car.health <= 0) {
+      car.wrecked = true; car.wreckUntil = race.time + WRECK_TIME; car.boostUntil = 0;
+      emit(race, { type: 'wrecked', id: car.id });
+    }
+    return true;
+  }
+
+  function respawn(race, car) {
+    const p = pointAt(race, car.trackIndex); // trackIndex inchangé : tours et progression intacts
+    car.x = p.x; car.z = p.z; car.heading = Math.atan2(p.tx, p.tz);
+    car.speed = 0; car.lateralSpeed = 0; car.steer = 0;
+    car.health = MAX_HEALTH; car.wrecked = false; car.ghostUntil = race.time + GHOST_TIME;
+    locate(race, car);
+    emit(race, { type: 'respawn', id: car.id });
+  }
+
+  // ---- Vitesse monde <-> (speed, lateralSpeed) ----
+  function getV(car) {
+    const s = Math.sin(car.heading), c = Math.cos(car.heading);
+    return { x: car.speed * s + car.lateralSpeed * -c, z: car.speed * c + car.lateralSpeed * s };
+  }
+  function setV(car, vx, vz) {
+    const s = Math.sin(car.heading), c = Math.cos(car.heading);
+    car.speed = vx * s + vz * c; car.lateralSpeed = vx * -c + vz * s;
+  }
+  // Pivote le cap en gardant la vitesse monde : l'élan reste, la voiture glisse puis reprend (tête-à-queue).
+  function rotateCar(car, dh) {
+    const v = getV(car);
+    car.heading += dh;
+    setV(car, v.x, v.z);
+  }
+
+  // Replace dans la piste après un déplacement (choc, onde) : jamais dehors, vitesse sortante annulée.
+  function confine(race, car) {
+    locate(race, car);
+    const limit = race.trackWidth / 2 - STYLES[car.style].half;
+    if (Math.abs(car.lateral) <= limit) return;
+    const side = Math.sign(car.lateral), t = race.track.tangents[car.trackIndex];
+    const ox = -t.z * side, oz = t.x * side, excess = Math.abs(car.lateral) - limit;
+    car.x -= ox * excess; car.z -= oz * excess; car.lateral = side * limit;
+    const v = getV(car), vn = v.x * ox + v.z * oz;
+    if (vn > 0) setV(car, v.x - vn * ox, v.z - vn * oz);
+  }
+
+  // ---- Collisions voiture / voiture : capsule (segment de longueur 2·half le long du cap, rayon half) ----
+  function closestParams(a, b) { // Ericson, segments a + s·ad et b + t·bd, s,t dans [0,1]
+    const rx = a.x - b.x, rz = a.z - b.z;
+    const A = a.dx * a.dx + a.dz * a.dz, E = b.dx * b.dx + b.dz * b.dz, F = b.dx * rx + b.dz * rz;
+    const C = a.dx * rx + a.dz * rz, B = a.dx * b.dx + a.dz * b.dz, D = A * E - B * B;
+    let s = D > 1e-9 ? clamp((B * F - C * E) / D, 0, 1) : 0, t = (B * s + F) / E;
+    if (t < 0) { t = 0; s = clamp(-C / A, 0, 1); } else if (t > 1) { t = 1; s = clamp((B - C) / A, 0, 1); }
+    return { s, t };
+  }
+  const capsule = (car) => {
+    const h = STYLES[car.style].half, s = Math.sin(car.heading), c = Math.cos(car.heading);
+    return { x: car.x - s * h, z: car.z - c * h, dx: 2 * s * h, dz: 2 * c * h, r: h };
+  };
+
+  function collide(race, a, b) {
+    const sa = STYLES[a.style], sb = STYLES[b.style];
+    if (Math.hypot(a.x - b.x, a.z - b.z) > 2 * (sa.half + sb.half)) return;
+    const A = capsule(a), B = capsule(b), { s, t } = closestParams(A, B);
+    const pax = A.x + s * A.dx, paz = A.z + s * A.dz, pbx = B.x + t * B.dx, pbz = B.z + t * B.dz;
+    let nx = pax - pbx, nz = paz - pbz, dist = Math.hypot(nx, nz);
+    const reach = A.r + B.r;
+    if (dist >= reach) return;
+    if (dist < 1e-6) { nx = a.x - b.x; nz = a.z - b.z; dist = Math.hypot(nx, nz); if (dist < 1e-6) { nx = 1; nz = 0; dist = 1; } }
+    nx /= dist; nz /= dist;
+    const ma = sa.mass, mb = sb.mass, depth = reach - dist;
+    a.x += nx * depth * mb / (ma + mb); a.z += nz * depth * mb / (ma + mb);
+    b.x -= nx * depth * ma / (ma + mb); b.z -= nz * depth * ma / (ma + mb);
+    const va = getV(a), vb = getV(b), approach = -((va.x - vb.x) * nx + (va.z - vb.z) * nz);
+    if (approach > 0) {
+      const j = (1 + CAR_RESTITUTION) * approach / (1 / ma + 1 / mb);
+      const cx = pbx + nx * B.r, cz = pbz + nz * B.r;
+      const spin = (car, dvx, dvz) => clamp(-((cx - car.x) * dvz - (cz - car.z) * dvx) * CAR_SPIN, -CAR_SPIN_MAX, CAR_SPIN_MAX);
+      const dax = nx * j / ma, daz = nz * j / ma, dbx = -nx * j / mb, dbz = -nz * j / mb;
+      setV(a, va.x + dax, va.z + daz); setV(b, vb.x + dbx, vb.z + dbz);
+      const ha = spin(a, dax, daz), hb = spin(b, dbx, dbz);
+      if (approach >= CAR_HIT_EVENT) { rotateCar(a, ha); rotateCar(b, hb); } // un frottement ne fait pas pivoter
+      if (approach >= CAR_HIT_EVENT && (a.carCooldown <= 0 || b.carCooldown <= 0)) {
+        a.carCooldown = b.carCooldown = CAR_HIT_COOLDOWN;
+        emit(race, { type: 'carHit', a: a.id, b: b.id, intensity: approach });
+      }
+      if (approach > CAR_HIT_MIN) {
+        const base = (approach - CAR_HIT_MIN) * CAR_HIT_DMG;
+        hurt(race, a, base * clamp(2 * mb / (ma + mb), 0.5, 1.8), 'car', b.id);
+        hurt(race, b, base * clamp(2 * ma / (ma + mb), 0.5, 1.8), 'car', a.id);
+      }
+    }
+    confine(race, a); confine(race, b);
+  }
+
+  function collisions(race) {
+    const cars = race.cars;
+    for (let i = 0; i < cars.length; i++) {
+      if (!canInteract(cars[i]) || isGhost(race, cars[i])) continue;
+      for (let k = i + 1; k < cars.length; k++) {
+        if (canInteract(cars[k]) && !isGhost(race, cars[k])) collide(race, cars[i], cars[k]);
+      }
+    }
+  }
+
+  // ---- Caisses et bonus ----
+  function drawBonus(race, car) {
+    const n = race.cars.length, rank = arcadeRanking(race).indexOf(car), f = n > 1 ? rank / (n - 1) : 0.5;
+    const w = BONUSES.map((b) => BONUS_WEIGHTS[b][0] + (BONUS_WEIGHTS[b][1] - BONUS_WEIGHTS[b][0]) * f);
+    let r = race.rand() * w.reduce((x, y) => x + y, 0);
+    for (let i = 0; i < w.length; i++) { r -= w[i]; if (r < 0) return BONUSES[i]; }
+    return BONUSES[BONUSES.length - 1];
+  }
+
+  function collectPickups(race) {
+    for (const k of race.pickups) if (!k.active && race.time >= k.respawnAt) k.active = true;
+    for (const car of race.cars) {
+      if (!canInteract(car) || car.bonuses.length >= MAX_BONUSES || race.time < car.pickReadyAt) continue;
+      const k = race.pickups.find((c) => c.active && Math.hypot(c.x - car.x, c.z - car.z) < PICKUP_RADIUS);
+      if (!k) continue;
+      k.active = false; k.respawnAt = race.time + PICKUP_RESPAWN;
+      car.pickReadyAt = race.time + PICKUP_COOLDOWN;
+      const bonus = drawBonus(race, car);
+      car.bonuses.push(bonus);
+      if (car.bot) car.bot.readyAt = Math.max(car.bot.readyAt, race.time + car.bot.delay * 0.5);
+      emit(race, { type: 'pickup', id: car.id, bonus, crate: k.id });
+    }
+  }
+
+  // Voiture la plus proche dans le cône avant de `car`, à moins de `range` m.
+  function findTarget(race, car, range) {
+    const fx = Math.sin(car.heading), fz = Math.cos(car.heading);
+    let best = null, bestD = range;
+    for (const c of race.cars) {
+      if (c === car || !canInteract(c) || isGhost(race, c)) continue;
+      const dx = c.x - car.x, dz = c.z - car.z, d = Math.hypot(dx, dz);
+      if (d <= bestD && d > 0 && (dx * fx + dz * fz) / d >= ROCKET_CONE) { best = c; bestD = d; }
+    }
+    return best;
+  }
+
+  function useBonus(race, car, back) {
+    const bonus = car.bonuses.shift(), st = STYLES[car.style];
+    emit(race, { type: 'bonusUsed', id: car.id, bonus, back });
+    const s = Math.sin(car.heading), c = Math.cos(car.heading);
+    if (bonus === 'nitro') {
+      car.boostUntil = race.time + NITRO_TIME;
+      emit(race, { type: 'boost', id: car.id });
+    } else if (bonus === 'bouclier') {
+      car.shieldUntil = race.time + SHIELD_TIME;
+    } else if (bonus === 'reparation') {
+      car.health = Math.min(MAX_HEALTH, car.health + REPAIR_AMOUNT);
+    } else if (bonus === 'mine') { // toujours derrière : c'est son usage
+      const d = 2 * st.half + 2;
+      race.mines.push({ id: race.nextId++, x: car.x - s * d, z: car.z - c * d, owner: car.id, armedAt: race.time + MINE_ARM, expiresAt: race.time + MINE_LIFE });
+    } else if (bonus === 'fusee') {
+      const d = 2 * st.half + 1.5, dir = back ? car.heading + Math.PI : car.heading, target = back ? null : findTarget(race, car, ROCKET_RANGE);
+      race.projectiles.push({
+        id: race.nextId++, kind: 'fusee', x: car.x + (back ? -s : s) * d, z: car.z + (back ? -c : c) * d, heading: dir,
+        owner: car.id, target: target ? target.id : null, expiresAt: race.time + ROCKET_LIFE, trackIndex: car.trackIndex,
+      });
+    } else if (bonus === 'onde') {
+      emit(race, { type: 'shockwave', id: car.id, x: car.x, z: car.z, radius: SHOCK_RADIUS });
+      for (const o of race.cars) {
+        if (o === car || !canInteract(o)) continue;
+        const dx = o.x - car.x, dz = o.z - car.z, d = Math.hypot(dx, dz);
+        if (d > SHOCK_RADIUS || !hurt(race, o, SHOCK_DAMAGE, 'onde', car.id)) continue;
+        const ux = d > 1e-6 ? dx / d : -c, uz = d > 1e-6 ? dz / d : s; // pile sur le lanceur : vers sa droite
+        const push = SHOCK_PUSH * (1 - 0.5 * d / SHOCK_RADIUS) / Math.sqrt(STYLES[o.style].mass), v = getV(o);
+        setV(o, v.x + ux * push, v.z + uz * push);
+        o.hitAt = race.time; o.hitKind = 'onde';
+        confine(race, o);
+      }
+    }
+  }
+
+  function updateMines(race) {
+    race.mines = race.mines.filter((m) => {
+      if (race.time >= m.expiresAt) return false;
+      if (race.time < m.armedAt) return true;
+      const car = race.cars.find((c) => canInteract(c) && !isGhost(race, c) && Math.hypot(c.x - m.x, c.z - m.z) < MINE_RADIUS);
+      if (!car) return true;
+      const blocked = !hurt(race, car, MINE_DAMAGE, 'mine', m.owner);
+      if (!blocked) {
+        const v = getV(car);
+        setV(car, v.x * MINE_SLOW, v.z * MINE_SLOW);
+        rotateCar(car, (race.rand() < 0.5 ? -1 : 1) * MINE_SPIN);
+        car.hitAt = race.time; car.hitKind = 'mine';
+      }
+      emit(race, { type: 'mineHit', id: car.id, owner: m.owner, x: m.x, z: m.z, blocked });
+      return false;
+    });
+  }
+
+  function updateProjectiles(race) {
+    const alive = [];
+    for (const p of race.projectiles) {
+      if (race.time >= p.expiresAt) continue;
+      let target = p.target === null ? null : race.cars.find((c) => c.id === p.target);
+      if (!target || !canInteract(target)) target = p.target = null;
+      if (target) { // suit la piste vers la cible, tire droit dessus quand elle est proche
+        const n = race.count;
+        let ahead = (((target.trackIndex - p.trackIndex) % n) + n) % n;
+        if (ahead > n / 2) ahead -= n;
+        let ax = target.x, az = target.z;
+        if (ahead * race.spacing > ROCKET_LOOK) {
+          const q = pointAt(race, p.trackIndex + ROCKET_LOOK / race.spacing);
+          ax = q.x + -q.tz * target.lateral; az = q.z + q.tx * target.lateral;
+        }
+        p.heading += clamp(wrapAngle(Math.atan2(ax - p.x, az - p.z) - p.heading), -ROCKET_TURN * STEP, ROCKET_TURN * STEP);
+      }
+      p.x += Math.sin(p.heading) * ROCKET_SPEED * STEP; p.z += Math.cos(p.heading) * ROCKET_SPEED * STEP;
+      locate(race, p);
+      if (Math.abs(p.lateral) > race.trackWidth / 2) continue; // éteinte contre le bord
+      const victim = race.cars.find((c) => c.id !== p.owner && canInteract(c) && !isGhost(race, c)
+        && Math.hypot(c.x - p.x, c.z - p.z) < ROCKET_HIT + STYLES[c.style].half);
+      if (!victim) { alive.push(p); continue; }
+      const blocked = !hurt(race, victim, ROCKET_DAMAGE, p.kind, p.owner);
+      if (!blocked) {
+        const v = getV(victim);
+        setV(victim, v.x * ROCKET_SLOW, v.z * ROCKET_SLOW);
+        victim.hitAt = race.time; victim.hitKind = p.kind;
+      }
+      emit(race, { type: 'projectileHit', id: victim.id, owner: p.owner, kind: p.kind, projectile: p.id, x: p.x, z: p.z, blocked });
+    }
+    race.projectiles = alive;
+  }
+
+  // ---- Boucle ----
+  function respawnDue(race) {
+    for (const car of race.cars) if (car.wrecked && race.time >= car.wreckUntil) respawn(race, car);
+  }
+
+  function substep(race, inputs) {
+    race.clock += STEP;
+    if (!race.started && race.clock >= COUNTDOWN) { race.started = true; emit(race, { type: 'go' }); }
+    race.countdown = Math.max(0, COUNTDOWN - race.clock);
+    race.time = race.started ? race.clock - COUNTDOWN : 0;
+    respawnDue(race);
+    for (const car of race.cars) {
+      car.wallCooldown = Math.max(0, car.wallCooldown - STEP);
+      car.carCooldown = Math.max(0, car.carCooldown - STEP);
+      let input;
+      if (!race.started) input = idle();
+      else if (car.wrecked) input = { throttle: 0, brake: 1, steer: 0, handbrake: false };
+      else if (car.finished) input = { throttle: 0, brake: car.speed > 1 ? 1 : 0, steer: 0, handbrake: false };
+      else input = car.bot ? botInput(race, car) : (inputs && inputs[car.id]) || idle();
+      car.lastInput = input;
+      integrate(race, car, input);
+      // Actions de bonus : front montant détecté dans stepArcade pour les humains, impulsion unique pour les bots.
+      const act = car.bot ? input : { fire: car.pending.fire, fireBack: car.pending.back, swap: car.pending.swap };
+      car.pending.fire = car.pending.swap = false;
+      if (race.started && canInteract(car)) {
+        if (act.swap && car.bonuses.length === 2) car.bonuses.reverse();
+        if (act.fire && car.bonuses.length) useBonus(race, car, !!act.fireBack);
+      }
+    }
+    if (race.started) {
+      collisions(race);
+      collectPickups(race);
+      updateMines(race);
+      updateProjectiles(race);
+    }
+    for (const car of race.cars) trackProgress(race, car);
+    const done = race.cars.every((c) => c.finished)
+      || (race.humanFinishAt !== null && race.time - race.humanFinishAt >= BOT_GRACE);
+    if (done) { race.over = true; emit(race, { type: 'over' }); }
+  }
+
+  // inputs : { [idVoiture]: {throttle, brake, steer, handbrake, fire?, fireBack?, swap?} } pour les humains (les bots se pilotent seuls).
+  // fire / swap : front montant géré ici (maintenir ne tire qu'une fois). fireBack est lu au moment du front de fire.
+  // race.events est vidé puis rempli : { type: 'go' | 'wallHit' | 'lap' | 'finish' | 'over'
+  //   | 'carHit' {a,b,intensity} | 'damage' {id,amount,source,by} | 'wrecked' {id} | 'respawn' {id}
+  //   | 'pickup' {id,bonus,crate} | 'bonusUsed' {id,bonus,back} | 'projectileHit' {id,owner,kind,projectile,x,z,blocked}
+  //   | 'mineHit' {id,owner,x,z,blocked} | 'shockwave' {id,x,z,radius} | 'shieldBlock' {id} | 'boost' {id}, time, ... }.
+  function stepArcade(race, inputs, dt) {
+    race.events = [];
+    if (race.over) return race;
+    for (const car of race.cars) {
+      const inp = (!car.bot && inputs && inputs[car.id]) || {};
+      if (inp.fire && !car.fireHeld) { car.pending.fire = true; car.pending.back = !!inp.fireBack; }
+      if (inp.swap && !car.swapHeld) car.pending.swap = true;
+      car.fireHeld = !!inp.fire; car.swapHeld = !!inp.swap;
+    }
+    race.acc += clamp(dt, 0, MAX_FRAME);
+    while (race.acc >= STEP && !race.over) { race.acc -= STEP; substep(race, inputs); }
+    return race;
+  }
+
+  function arcadeRanking(race) {
+    const order = new Map(race.cars.map((c, i) => [c, i]));
+    return [...race.cars].sort((a, b) => (a.finished !== b.finished ? (a.finished ? -1 : 1)
+      : a.finished ? a.finishTime - b.finishTime || order.get(a) - order.get(b)
+        : b.progress - a.progress || order.get(a) - order.get(b)));
+  }
+
+  return {
+    createArcadeRace, stepArcade, arcadeRanking, arcadeInputFromKeys, STYLES, STEP, COUNTDOWN, BOT_GRACE,
+    BONUSES, MAX_BONUSES, MAX_HEALTH, NITRO_TOP, WRECK_TIME, GHOST_TIME, PICKUP_RESPAWN, SHOCK_RADIUS,
+  };
+})();
+
+if (typeof module !== 'undefined') module.exports = arcade;

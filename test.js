@@ -4,6 +4,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { server, corpus: liveCorpus, drawRaceText, looksInhuman, replayKey } = require('./server');
 const { punctureDuration, normalizeKey, matchesKey, normalizeCustomText, customTextMin, customTextMax } = require('./typing');
+const arcade = require('./arcade');
 const { layoutFromKeyQ, keyFor, missedKeys, speedCurve, slowestWords } = require('./stats');
 
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -18,7 +19,7 @@ async function loadSimulation() {
   const context = vm.createContext({});
   vm.runInContext(await (await fetch(threeUrl)).text(), context);
   vm.runInContext(fs.readFileSync(path.join(__dirname, 'typing.js'), 'utf8'), context);
-  vm.runInContext(`${scripts[0]}; track = buildTrack(); globalThis.api = { createCar, stepRace, typeCharacter, pressKey, adoptRemoteCar };`, context);
+  vm.runInContext(`${scripts[0]}; track = buildTrack(); globalThis.api = { buildTrack, trackWidth, createCar, stepRace, typeCharacter, pressKey, adoptRemoteCar };`, context);
   simulation = context.api;
   return simulation;
 }
@@ -395,7 +396,316 @@ function checkStats() {
   assert.deepEqual(slowestWords('un lent mot', [0, 0.1, 0.2, 0.3, 1, 1.5, 2, 2.1, 2.2, 2.3, 2.4], 1), [{ word: 'lent', msPerCharacter: 450 }]);
 }
 
+async function checkArcade() {
+  const { buildTrack, trackWidth } = await loadSimulation();
+  const track = buildTrack();
+  const go = () => arcade.createArcadeRace({ track, trackWidth, drivers: [{ id: 'me', human: true, style: 'rallye' }] });
+  const run = (race, input, seconds, each) => {
+    for (let t = 0; t < seconds * 60; t++) { arcade.stepArcade(race, { me: input }, 1 / 60); if (each) each(race.cars[0]); }
+  };
+  const full = { throttle: 1, brake: 0, steer: 0, handbrake: false };
+  // Accélération puis vitesse max bornée ; rien avant le départ
+  let race = go();
+  run(race, full, 2.5);
+  assert.equal(race.cars[0].speed, 0);
+  run(race, full, 1.5);
+  assert.ok(race.cars[0].speed > 10 && race.cars[0].speed < arcade.STYLES.rallye.top, `accélère (${race.cars[0].speed})`);
+  // Braquer contre le bord : jamais dehors, vitesse réduite
+  race = go();
+  run(race, full, 3);
+  let worst = 0, peak = 0, after = Infinity;
+  run(race, { ...full, steer: 1 }, 25, (car) => {
+    worst = Math.max(worst, Math.abs(car.lateral));
+    peak = Math.max(peak, car.speed);
+    if (car.wallImpact > 0) after = Math.min(after, car.speed);
+  });
+  assert.ok(worst <= trackWidth / 2 - 1 + 1e-6, `reste dans la piste (${worst})`);
+  assert.ok(after < peak * 0.8, `le choc freine (${after} < ${peak})`);
+  // Marche arrière, demi-tour : aucun tour
+  race = go();
+  run(race, full, 6);
+  run(race, { throttle: 0, brake: 1, steer: 0, handbrake: false }, 40);
+  assert.ok(race.cars[0].speed < 0 && race.cars[0].lapsDone === 0);
+  const best = race.cars[0].progress;
+  run(race, { throttle: 0, brake: 1, steer: 0.3, handbrake: false }, 20);
+  assert.equal(race.cars[0].progress, best);
+  // Course de 6 bots : 3 tours, sans sortie, temps de tour dans la plage, déterministe
+  const drivers = Object.keys(arcade.STYLES).slice(0, 6).map((style, i) => ({ id: `b${i}`, style }));
+  let topSeen = 0;
+  const bots = () => {
+    const r = arcade.createArcadeRace({ track, trackWidth, drivers });
+    let wall = 0;
+    for (let t = 0; t < 400 * 60 && !r.over; t++) {
+      arcade.stepArcade(r, {}, 1 / 60);
+      wall += r.events.filter((e) => e.type === 'wallHit').length;
+      for (const c of r.cars) {
+        assert.ok(Math.abs(c.lateral) <= trackWidth / 2 + 1e-6);
+        assert.ok(c.speed <= arcade.STYLES[c.style].top * arcade.NITRO_TOP);
+        topSeen = Math.max(topSeen, c.speed / arcade.STYLES[c.style].top);
+      }
+    }
+    return { r, wall };
+  };
+  const { r, wall } = bots();
+  assert.ok(topSeen > 0.8, `vitesse max atteinte (${topSeen})`);
+  assert.ok(r.over && wall <= 10, `fin avec peu de chocs de bord (${wall})`);
+  for (const c of r.cars) {
+    assert.ok(c.finished && c.lapTimes.length === 3);
+    for (const lap of c.lapTimes) assert.ok(lap > 35 && lap < 75, `tour ${lap}`);
+  }
+  assert.deepEqual(arcade.arcadeRanking(r).map((c) => c.id), arcade.arcadeRanking(bots().r).map((c) => c.id));
+  assert.equal(bots().r.cars[3].finishTime, r.cars[3].finishTime);
+  assert.deepEqual(arcade.arcadeInputFromKeys(new Set(['KeyW', 'KeyD', 'Space'])), { throttle: 1, brake: 0, steer: 1, handbrake: true, fire: false, fireBack: false, swap: false });
+  assert.deepEqual(arcade.arcadeInputFromKeys(new Set(['ShiftRight', 'KeyS', 'KeyE'])), { throttle: 0, brake: 1, steer: 0, handbrake: false, fire: true, fireBack: true, swap: true });
+  assert.equal(arcade.arcadeInputFromKeys(new Set(['ShiftLeft'])).fireBack, false);
+  assert.equal(arcade.arcadeInputFromKeys(new Set(['KeyS'])).fireBack, false);
+}
+
+// Collisions, dégâts, épave, bonus : voitures humaines posées à la main sur la vraie piste.
+async function checkArcadeCombat() {
+  const { buildTrack, trackWidth } = await loadSimulation();
+  const track = buildTrack();
+  const { STYLES, STEP } = arcade;
+  const idle = { throttle: 0, brake: 0, steer: 0, handbrake: false };
+  const make = (styles, seed = 1) => {
+    const race = arcade.createArcadeRace({ track, trackWidth, seed, drivers: styles.map((style, i) => ({ id: 'abcdef'[i], human: true, style })) });
+    for (let t = 0; t < 3.1 * 60; t++) arcade.stepArcade(race, {}, 1 / 60);
+    return race;
+  };
+  // Plus longue ligne droite : index de départ d'une fenêtre de 80 échantillons (~250 m) sans courbure.
+  const probe = arcade.createArcadeRace({ track, trackWidth, drivers: [{ id: 'p' }] });
+  let straight = 0, bestK = Infinity;
+  for (let i = 0; i < probe.count; i++) {
+    let k = 0;
+    for (let j = 0; j < 80; j++) k = Math.max(k, probe.curvature[(i + j) % probe.count]);
+    if (k < bestK) { bestK = k; straight = i; }
+  }
+  const place = (race, car, index, lateral = 0, speed = 0, turn = 0) => {
+    const p = race.track.points[index], t = race.track.tangents[index];
+    Object.assign(car, {
+      x: p.x + -t.z * lateral, z: p.z + t.x * lateral, heading: Math.atan2(t.x, t.z) + turn, speed, lateralSpeed: 0,
+      trackIndex: index, prevIndex: index, cum: index, progress: index, lateral, health: 100,
+    });
+    return car;
+  };
+  const step = (race, seconds, inputs = {}, each) => {
+    const events = [];
+    for (let t = 0; t < Math.round(seconds * 60); t++) {
+      arcade.stepArcade(race, inputs, 1 / 60);
+      events.push(...race.events);
+      if (each) each(race);
+    }
+    return events;
+  };
+  const byId = (race, id) => race.cars.find((c) => c.id === id);
+  const typesOf = (events, type) => events.filter((e) => e.type === type);
+  const S = straight + 10;
+
+  // Tamponnement : séparation, échange d'élan, dégâts croissants avec la vitesse, rien sous le seuil
+  const rear = (gap) => {
+    const race = make(['rallye', 'rallye']);
+    const a = place(race, byId(race, 'a'), S, 0, 10 + gap), b = place(race, byId(race, 'b'), S + 1, 0, 10);
+    const ev = step(race, 0.5, { a: idle, b: idle });
+    return { race, a, b, ev, lost: (100 - a.health) + (100 - b.health) };
+  };
+  const hard = rear(30), soft = rear(15), tap = rear(3);
+  assert.ok(hard.a.health < 100 && hard.b.health < 100, 'les deux prennent des dégâts');
+  assert.ok(hard.lost > soft.lost && soft.lost > 0, `dégâts selon la vitesse (${hard.lost} > ${soft.lost})`);
+  assert.equal(tap.lost, 0, 'un frottement ne coûte rien');
+  assert.ok(hard.a.speed < 40 && hard.b.speed > 10, 'élan échangé');
+  assert.ok(Math.hypot(hard.a.x - hard.b.x, hard.a.z - hard.b.z) >= 2 * STYLES.rallye.half - 0.2, 'séparées');
+  const hit = typesOf(hard.ev, 'carHit')[0];
+  assert.ok(hit && hit.a && hit.b && hit.intensity > 20, 'carHit émis avec son intensité');
+  assert.ok(typesOf(hard.ev, 'damage').every((e) => e.source === 'car' && e.amount > 0));
+  // Côte à côte au même train : aucun dégât, mais les positions se séparent
+  let race = make(['rallye', 'rallye']);
+  let a = place(race, byId(race, 'a'), S, -0.9, 30), b = place(race, byId(race, 'b'), S, 0.9, 30);
+  step(race, 0.3, { a: idle, b: idle });
+  assert.ok(a.health === 100 && b.health === 100 && b.lateral - a.lateral > 1.9, `frottement séparé (${b.lateral - a.lateral})`);
+  // Masse : le trex écrase la trottinette
+  race = make(['trex', 'trottinette']);
+  a = place(race, byId(race, 'a'), S, 0, 40); b = place(race, byId(race, 'b'), S + 1, 0, 10);
+  step(race, 0.5, { a: idle, b: idle });
+  assert.ok(100 - b.health > 100 - a.health && b.speed > 25, `lourd contre léger (${a.health}/${b.health}, ${b.speed})`);
+  // Bords : frontal à pleine vitesse ~30, rasant 0
+  const wall = (speed, turn) => {
+    const race = make(['rallye']), car = byId(race, 'a');
+    place(race, car, S, 0, speed, turn);
+    const ev = step(race, 1.2, { a: idle });
+    return { car, ev, lost: 100 - car.health };
+  };
+  const sides = [wall(55, -Math.PI / 2), wall(55, Math.PI / 2)];
+  assert.ok(sides.some((w) => w.lost > 20 && w.lost < 40), `frontal ~30 (${sides.map((w) => w.lost)})`);
+  assert.ok(typesOf(sides[0].ev, 'damage').concat(typesOf(sides[1].ev, 'damage')).every((e) => e.source === 'wall'));
+  assert.equal(wall(30, -0.12).lost, 0, 'rasant gratuit');
+
+  // Épave 3 s puis réapparition au centre, tours intacts
+  race = make(['rallye', 'rallye']);
+  a = place(race, byId(race, 'a'), S, 0, 55, -Math.PI / 2); b = place(race, byId(race, 'b'), S + 200, 3, 0);
+  a.health = 5; a.lapsDone = 1; a.cum = a.progress = race.count + S;
+  const t0 = race.time;
+  let ev = step(race, 0.3, { a: { ...idle, throttle: 1 } }); // hors piste à gauche : si le côté ne tue pas, on retourne l'autre sens
+  if (!a.wrecked) { place(race, a, S, 0, 55, Math.PI / 2); a.health = 5; a.lapsDone = 1; a.cum = a.progress = race.count + S; ev = step(race, 0.3, { a: { ...idle, throttle: 1 } }); }
+  assert.ok(a.wrecked && typesOf(ev, 'wrecked').length === 1, 'épave');
+  const wreckedAt = race.time, cumBefore = a.cum;
+  ev = step(race, 2.5, { a: { ...idle, throttle: 1, steer: 1 } });
+  assert.ok(a.wrecked && a.speed < 5, `épave immobile malgré les entrées (${a.speed})`);
+  ev = step(race, 0.7, { a: idle });
+  assert.ok(!a.wrecked && typesOf(ev, 'respawn').length === 1 && race.time - wreckedAt < arcade.WRECK_TIME + 0.7);
+  assert.ok(a.health === 100 && a.ghostUntil > race.time && Math.abs(a.lateral) < 0.5 && a.speed === 0);
+  const tangent = race.track.tangents[a.trackIndex];
+  assert.ok(Math.abs(Math.sin(a.heading) * tangent.z - Math.cos(a.heading) * tangent.x) < 0.05 && Math.sin(a.heading) * tangent.x + Math.cos(a.heading) * tangent.z > 0.99, 'sens de la course');
+  assert.ok(a.lapsDone === 1 && Math.abs(a.cum - cumBefore) < 30 && a.progress >= race.count + S - 1, `progression intacte (${a.cum} / ${cumBefore})`);
+  // Fantôme : posée sur b, sans collision
+  place(race, a, b.trackIndex, 3, 0); a.ghostUntil = race.time + 1; b.health = 100;
+  step(race, 0.3, { a: idle, b: idle });
+  assert.ok(b.health === 100 && Math.abs(a.x - b.x) < 0.01, 'fantôme sans collision');
+
+  // Caisses : rangées de 3, 4 par tour, hors grille ; inventaire 2 ; réapparition à 6 s
+  race = make(['rallye', 'rallye']);
+  assert.equal(race.pickups.length, 12);
+  assert.ok(race.pickups.every((k) => k.active && k.index > 50 && k.index < race.count - 50));
+  a = byId(race, 'a'); b = byId(race, 'b');
+  const crate = (k) => place(race, a, race.pickups[k].index, 0, 0) && Object.assign(a, { x: race.pickups[k].x, z: race.pickups[k].z });
+  crate(0); ev = step(race, 0.1, { a: idle, b: idle });
+  assert.equal(a.bonuses.length, 1); assert.ok(arcade.BONUSES.includes(a.bonuses[0]));
+  assert.deepEqual(typesOf(ev, 'pickup').map((e) => [e.id, e.bonus]), [['a', a.bonuses[0]]]);
+  assert.ok(!race.pickups[0].active);
+  step(race, 0.6, { a: idle, b: idle }); crate(3); step(race, 0.1, { a: idle, b: idle });
+  assert.equal(a.bonuses.length, 2);
+  step(race, 0.6, { a: idle, b: idle }); crate(6); step(race, 0.1, { a: idle, b: idle });
+  assert.ok(a.bonuses.length === 2 && race.pickups[6].active, 'inventaire plein : caisse ignorée, reste');
+  const gone = race.pickups[0];
+  step(race, gone.respawnAt - race.time - 0.05, { a: idle, b: idle });
+  assert.ok(!gone.active, 'pas avant 6 s');
+  step(race, 0.1, { a: idle, b: idle });
+  assert.ok(gone.active, 'réapparue');
+  // Tirage pondéré : le premier reçoit plus de bouclier/mine, le dernier plus de fusée/nitro
+  const draw = (leader) => {
+    const r = make(['rallye', 'rallye']), me = byId(r, leader ? 'a' : 'b'), other = byId(r, leader ? 'b' : 'a');
+    place(r, other, S + 5, 0, 0); other.progress = leader ? 100 : 700;
+    let defensive = 0, offensive = 0;
+    for (let i = 0; i < 300; i++) {
+      me.bonuses = []; me.pickReadyAt = 0; r.pickups[0].active = true;
+      place(r, me, r.pickups[0].index, 0, 0); me.progress = leader ? 700 : 100; Object.assign(me, { x: r.pickups[0].x, z: r.pickups[0].z });
+      arcade.stepArcade(r, {}, 1 / 60); arcade.stepArcade(r, {}, 1 / 60);
+      if (['bouclier', 'mine'].includes(me.bonuses[0])) defensive++;
+      if (['fusee', 'nitro'].includes(me.bonuses[0])) offensive++;
+    }
+    return defensive - offensive;
+  };
+  const [lead, last] = [draw(true), draw(false)];
+  assert.ok(lead > 0 && last < 0, `tirage selon le rang (${lead} / ${last})`);
+
+  // Entrées : fire sur front montant, fireBack lu au front, swap échange
+  race = make(['rallye']); a = byId(race, 'a');
+  a.bonuses = ['reparation', 'bouclier']; a.health = 10;
+  step(race, 0.5, { a: { ...idle, fire: true } });
+  assert.deepEqual([a.bonuses, a.health], [['bouclier'], 60], 'maintenir ne tire qu\'une fois');
+  a.bonuses = ['nitro', 'mine'];
+  step(race, 0.1, { a: idle }); step(race, 0.1, { a: { ...idle, swap: true } }); step(race, 0.3, { a: { ...idle, swap: true } });
+  assert.deepEqual(a.bonuses, ['mine', 'nitro']);
+  step(race, 0.1, { a: idle });
+  assert.equal(typesOf(step(race, 0.1, { a: { ...idle, fire: true, fireBack: true } }), 'bonusUsed')[0].back, true);
+
+  // Nitro : dépasse la vitesse max, bornée à +35 %, flamme exposée
+  race = make(['rallye']); a = byId(race, 'a');
+  place(race, a, straight + 3, 0, 50); a.bonuses = ['nitro'];
+  let peak = 0;
+  ev = step(race, 2.6, { a: { ...idle, throttle: 1, fire: true } }, () => { peak = Math.max(peak, a.speed); });
+  assert.ok(peak > STYLES.rallye.top + 4 && peak <= STYLES.rallye.top * arcade.NITRO_TOP, `nitro ${peak}`);
+  assert.equal(typesOf(ev, 'boost').length, 1);
+  assert.ok(Math.abs(a.boostUntil - (race.time - 2.6 + 2.5)) < 0.3 || a.boostUntil > 0);
+  // Réparation plafonnée
+  race = make(['rallye']); a = byId(race, 'a'); a.bonuses = ['reparation', 'reparation']; a.health = 80;
+  step(race, 0.1, { a: { ...idle, fire: true } });
+  assert.equal(a.health, 100);
+
+  // Fusée guidée touche la voiture devant ; bouclier la bloque, puis s'éteint ; la suivante passe
+  race = make(['rallye', 'rallye']); a = byId(race, 'a'); b = byId(race, 'b');
+  place(race, a, straight + 2, 0, 0); place(race, b, straight + 2 + Math.round(60 / race.spacing), 1, 0);
+  a.bonuses = ['fusee', 'fusee']; b.bonuses = ['bouclier'];
+  step(race, 0.1, { a: idle, b: { ...idle, fire: true } });
+  assert.ok(b.shieldUntil > race.time);
+  ev = step(race, 0.1, { a: { ...idle, fire: true }, b: idle });
+  assert.equal(race.projectiles.length, 1);
+  const rocket = race.projectiles[0];
+  assert.deepEqual([rocket.kind, rocket.owner, rocket.target], ['fusee', 'a', 'b']);
+  assert.ok(rocket.id !== undefined && rocket.expiresAt > race.time && 'heading' in rocket && 'x' in rocket && 'z' in rocket);
+  ev = step(race, 1.5, { a: idle, b: idle });
+  const blocked = typesOf(ev, 'projectileHit')[0];
+  assert.ok(blocked && blocked.id === 'b' && blocked.blocked && typesOf(ev, 'shieldBlock').length === 1);
+  assert.ok(b.health === 100 && b.shieldUntil === 0 && race.projectiles.length === 0, 'bouclier absorbe puis s\'éteint');
+  step(race, 0.1, { a: idle, b: idle }); b.speed = 0; place(race, b, b.trackIndex, 1, 0); b.shieldUntil = 0;
+  step(race, 0.1, { a: { ...idle, fire: true }, b: idle });
+  ev = step(race, 1.5, { a: idle, b: idle });
+  assert.ok(b.health === 60 && b.hitKind === 'fusee' && b.hitAt > 0 && typesOf(ev, 'projectileHit')[0].blocked === false, `fusée ${b.health}`);
+  assert.equal(typesOf(ev, 'damage')[0].source, 'fusee');
+  // Tir arrière : droit vers l'arrière, sans cible
+  place(race, a, straight + 40, 0, 0); a.bonuses = ['fusee']; race.projectiles.length = 0;
+  step(race, 0.1, { a: idle }); step(race, 0.1, { a: { ...idle, fire: true, fireBack: true } });
+  const back = race.projectiles[0];
+  assert.ok(back && back.target === null && Math.abs(Math.cos(back.heading - a.heading) + 1) < 1e-6);
+  step(race, 3.2, { a: idle });
+  assert.equal(race.projectiles.length, 0, 'durée de vie 3 s');
+
+  // Mine posée derrière, touchée par la voiture qui suit
+  race = make(['rallye', 'rallye']); a = byId(race, 'a'); b = byId(race, 'b');
+  place(race, a, straight + 20, 0, 30); place(race, b, straight + 20 - Math.round(25 / race.spacing), 0, 30);
+  a.bonuses = ['mine'];
+  step(race, 0.05, { a: { ...idle, throttle: 1, fire: true }, b: { ...idle, throttle: 1 } });
+  assert.equal(race.mines.length, 1);
+  const mine = race.mines[0];
+  assert.ok(mine.owner === 'a' && mine.expiresAt - mine.armedAt > 29 && mine.armedAt > race.time);
+  ev = step(race, 1.5, { a: { ...idle, throttle: 1 }, b: { ...idle, throttle: 1 } });
+  const mh = typesOf(ev, 'mineHit')[0];
+  assert.ok(mh && mh.id === 'b' && typesOf(ev, 'damage')[0].amount === 35 && b.health <= 65 && b.health > 50 && a.health === 100 && race.mines.length === 0 && b.hitKind === 'mine', 'mine touche le suiveur');
+
+  // Onde : repousse, 15 dégâts, rayon 12
+  race = make(['rallye', 'rallye', 'rallye']); a = byId(race, 'a'); b = byId(race, 'b'); const c = byId(race, 'c');
+  place(race, a, S, 0, 0); place(race, b, S + 2, 0, 0); place(race, c, S + 8, 0, 0);
+  a.bonuses = ['onde'];
+  const bx = Math.hypot(b.x - a.x, b.z - a.z);
+  ev = step(race, 0.5, { a: { ...idle, fire: true }, b: idle, c: idle });
+  const wave = typesOf(ev, 'shockwave')[0];
+  assert.ok(wave && wave.id === 'a' && wave.radius === 12 && 'x' in wave && 'z' in wave);
+  assert.ok(Math.hypot(b.x - a.x, b.z - a.z) > bx + 1 && b.health === 85 && c.health === 100 && a.health === 100, 'onde repousse');
+  // Bouclier : annule l'onde (effet compris)
+  race = make(['rallye', 'rallye']); a = byId(race, 'a'); b = byId(race, 'b');
+  place(race, a, S, 0, 0); place(race, b, S + 2, 0, 0); a.bonuses = ['onde']; b.shieldUntil = race.time + 5;
+  step(race, 0.3, { a: { ...idle, fire: true }, b: idle });
+  assert.ok(b.health === 100 && Math.abs(b.speed) < 0.5 && b.shieldUntil === 0, 'bouclier annule dégâts et poussée');
+
+  // Course de 6 bots, tout activé : 3 tours, jamais hors piste, bots non en rafale, déterministe
+  const drivers = Object.keys(STYLES).slice(0, 6).map((style, i) => ({ id: `b${i}`, style }));
+  const bots = () => {
+    const r = arcade.createArcadeRace({ track, trackWidth, drivers, seed: 3 });
+    const log = [];
+    for (let t = 0; t < 500 * 60 && !r.over; t++) {
+      arcade.stepArcade(r, {}, 1 / 60);
+      log.push(...r.events);
+      for (const car of r.cars) assert.ok(Math.abs(car.lateral) <= trackWidth / 2 + 1e-6 && car.bonuses.length <= 2 && car.health >= 0 && car.health <= 100);
+    }
+    return { r, log };
+  };
+  const run1 = bots(), run2 = bots();
+  assert.ok(run1.r.over && run1.r.cars.every((car) => car.finished && car.lapTimes.length === 3), 'fin en 3 tours');
+  assert.ok(run1.r.time < 300, `pas de boucle infinie (${run1.r.time})`);
+  const used = typesOf(run1.log, 'bonusUsed');
+  assert.ok(typesOf(run1.log, 'pickup').length > 10 && used.length > 5, 'les bots ramassent et utilisent');
+  for (const car of run1.r.cars) {
+    const times = used.filter((e) => e.id === car.id).map((e) => e.time);
+    for (let i = 1; i < times.length; i++) assert.ok(times[i] - times[i - 1] >= 1.2 - 1e-6, `pas de rafale (${car.id}: ${times[i] - times[i - 1]})`);
+  }
+  assert.equal(JSON.stringify(run1.log), JSON.stringify(run2.log), 'déterministe');
+  assert.deepEqual(run1.r.cars.map((car) => car.finishTime), run2.r.cars.map((car) => car.finishTime));
+  console.log('arcade bots (6, 3 tours, seed 3) :', run1.r.cars.map((car) => `${car.id} ${car.lapTimes.map((x) => x.toFixed(1)).join('/')}`).join(' | '),
+    '| événements', JSON.stringify(run1.log.reduce((m, e) => ({ ...m, [e.type]: (m[e.type] || 0) + 1 }), {})));
+}
+
 checkPunctureRule()
+  .then(checkArcade)
+  .then(checkArcadeCombat)
   .then(checkStats)
   .then(checkKeyNormalization)
   .then(checkCustomTextRules)
