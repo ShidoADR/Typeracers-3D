@@ -45,7 +45,13 @@ const arcade = (() => {
   const WALL_HIT_MIN = 2;          // m/s de vitesse normale pour émettre l'événement
   const WALL_HIT_COOLDOWN = 0.3;   // s entre deux événements d'une même voiture
   // Bots
-  const BOT_MARGIN = 0.74;          // part du yaw disponible que le bot ose utiliser
+  // Niveaux : speed = facteur sur la vitesse visée (plafond 1,03 du max), margin = part du yaw disponible que le bot ose
+  // utiliser, react = facteur de réactivité du volant, delay = facteur sur le délai entre deux usages de bonus. 'normal' = base.
+  const DIFFICULTIES = {
+    facile: { speed: 0.88, margin: 0.64, react: 0.85, delay: 1.5 },
+    normal: { speed: 1, margin: 0.74, react: 1, delay: 1 },
+    difficile: { speed: 1.05, margin: 0.8, react: 1.1, delay: 0.7 },
+  };
   const BOT_LOOK_MIN = 12;         // m d'anticipation
   const BOT_LOOK_MAX = 55;
   const BOT_LOOK_TIME = 0.6;       // s de vitesse en anticipation
@@ -181,7 +187,9 @@ const arcade = (() => {
     car.lateral = (car.x - points[best].x) * -t.z + (car.z - points[best].z) * t.x;
   }
 
-  function createArcadeRace({ track, drivers, laps = DEFAULT_LAPS, trackWidth = DEFAULT_TRACK_WIDTH, seed = 1 }) {
+  function createArcadeRace({ track, drivers, laps = DEFAULT_LAPS, trackWidth = DEFAULT_TRACK_WIDTH, seed = 1, difficulty = 'normal' }) {
+    const level = DIFFICULTIES[difficulty];
+    if (!level) throw new Error(`difficulté inconnue : ${difficulty}`);
     const count = track.points.length;
     const spacing = track.length / count;
     const rng = makeRng(seed);
@@ -213,11 +221,12 @@ const arcade = (() => {
       car.progress = car.cum;
       car.prevIndex = car.trackIndex;
       if (!driver.human) {
-        const level = rng();
+        const skill = rng();
         car.bot = {
-          speedFrac: 0.85 + 0.15 * level, react: 0.75 + 0.25 * rng(), steerCmd: 0,
+          speedFrac: Math.min(1.03, (0.85 + 0.15 * skill) * level.speed), margin: level.margin,
+          react: (0.75 + 0.25 * rng()) * level.react, steerCmd: 0,
           offsetPhase: rng() * 6.28, offsetFreq: 0.15 + 0.2 * rng(), offsetAmp: 1 + (BOT_OFFSET_MAX - 1) * rng(),
-          delay: BOT_DELAY_MIN + BOT_DELAY_SPAN * rand(), readyAt: 0,
+          delay: (BOT_DELAY_MIN + BOT_DELAY_SPAN * rand()) * level.delay, readyAt: 0,
         };
       }
       race.cars.push(car);
@@ -246,7 +255,7 @@ const arcade = (() => {
     const wanted = clamp(-err * BOT_STEER_GAIN, -1, 1);
     bot.steerCmd += (wanted - bot.steerCmd) * Math.min(1, STEP * 14 * bot.react);
     // Vitesse sûre : v·k <= marge · yaw(v)  =>  (k/F)v² + k·v - marge·Y = 0
-    const yawMax = YAW_RATE * st.yaw * BOT_MARGIN;
+    const yawMax = YAW_RATE * st.yaw * bot.margin;
     const boosted = car.boostUntil > race.time;
     let limit = st.top * bot.speedFrac * (boosted ? NITRO_TOP : 1), maxK = 0;
     for (let d = 0; d <= BOT_BRAKE_HORIZON; d += sp * 3) {
@@ -632,7 +641,8 @@ const arcade = (() => {
       car.carCooldown = Math.max(0, car.carCooldown - STEP);
       let input;
       if (!race.started) input = idle();
-      else if (car.wrecked) input = { throttle: 0, brake: 1, steer: 0, handbrake: false };
+      // épave : freine à fond, sans jamais passer en marche arrière (le frein seul reculerait à REVERSE_MAX)
+      else if (car.wrecked) input = { throttle: car.speed < 0 ? 1 : 0, brake: car.speed > 0 ? 1 : 0, steer: 0, handbrake: false };
       else if (car.finished) input = { throttle: 0, brake: car.speed > 1 ? 1 : 0, steer: 0, handbrake: false };
       else input = car.bot ? botInput(race, car) : (inputs && inputs[car.id]) || idle();
       car.lastInput = input;
@@ -685,7 +695,7 @@ const arcade = (() => {
   }
 
   return {
-    createArcadeRace, stepArcade, arcadeRanking, arcadeInputFromKeys, STYLES, STEP, COUNTDOWN, BOT_GRACE,
+    createArcadeRace, stepArcade, arcadeRanking, arcadeInputFromKeys, STYLES, DIFFICULTIES, STEP, COUNTDOWN, BOT_GRACE,
     BONUSES, MAX_BONUSES, MAX_HEALTH, NITRO_TOP, WRECK_TIME, GHOST_TIME, PICKUP_RESPAWN, SHOCK_RADIUS,
   };
 })();

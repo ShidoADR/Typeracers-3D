@@ -548,8 +548,10 @@ async function checkArcadeCombat() {
   if (!a.wrecked) { place(race, a, S, 0, 55, Math.PI / 2); a.health = 5; a.lapsDone = 1; a.cum = a.progress = race.count + S; ev = step(race, 0.3, { a: { ...idle, throttle: 1 } }); }
   assert.ok(a.wrecked && typesOf(ev, 'wrecked').length === 1, 'épave');
   const wreckedAt = race.time, cumBefore = a.cum;
-  ev = step(race, 2.5, { a: { ...idle, throttle: 1, steer: 1 } });
-  assert.ok(a.wrecked && a.speed < 5, `épave immobile malgré les entrées (${a.speed})`);
+  const stopAt = a.wreckUntil - arcade.WRECK_TIME + 1.5; // 1,5 s après l'événement 'wrecked'
+  let stopSpeed = null;
+  ev = step(race, 2.5, { a: { ...idle, throttle: 1, steer: 1 } }, (r) => { if (stopSpeed === null && r.time >= stopAt) stopSpeed = Math.abs(a.speed) + Math.abs(a.lateralSpeed); });
+  assert.ok(a.wrecked && stopSpeed < 0.5 && Math.abs(a.lateral) <= trackWidth / 2, `épave immobile 1,5 s après (${stopSpeed})`);
   ev = step(race, 0.7, { a: idle });
   assert.ok(!a.wrecked && typesOf(ev, 'respawn').length === 1 && race.time - wreckedAt < arcade.WRECK_TIME + 0.7);
   assert.ok(a.health === 100 && a.ghostUntil > race.time && Math.abs(a.lateral) < 0.5 && a.speed === 0);
@@ -698,6 +700,21 @@ async function checkArcadeCombat() {
     for (let i = 1; i < times.length; i++) assert.ok(times[i] - times[i - 1] >= 1.2 - 1e-6, `pas de rafale (${car.id}: ${times[i] - times[i - 1]})`);
   }
   assert.equal(JSON.stringify(run1.log), JSON.stringify(run2.log), 'déterministe');
+  // Difficulté : facile < normal < difficile en vitesse, sans sortie de piste (le premier à finir, en s)
+  const firstFinish = (difficulty) => {
+    const r = arcade.createArcadeRace({ track, trackWidth, drivers, seed: 3, difficulty });
+    for (let t = 0; t < 500 * 60 && !r.over; t++) {
+      arcade.stepArcade(r, {}, 1 / 60);
+      for (const car of r.cars) assert.ok(Math.abs(car.lateral) <= trackWidth / 2 + 1e-6, `${difficulty} reste sur la piste`);
+    }
+    assert.ok(r.cars.every((car) => car.finished), `${difficulty} finit`);
+    return r.cars.reduce((sum, car) => sum + car.finishTime, 0) / r.cars.length;
+  };
+  const tFacile = firstFinish('facile'), tNormal = firstFinish('normal'), tDifficile = firstFinish('difficile');
+  assert.ok(tFacile > tNormal && tNormal > tDifficile && tNormal === run1.r.cars.reduce((sum, car) => sum + car.finishTime, 0) / 6, `niveaux ${tFacile} ${tNormal} ${tDifficile}`);
+  assert.deepEqual(Object.keys(arcade.DIFFICULTIES), ['facile', 'normal', 'difficile']);
+  assert.throws(() => arcade.createArcadeRace({ track, trackWidth, drivers, difficulty: 'x' }));
+  console.log('arcade difficulté, temps moyen de fin (s) : facile', tFacile.toFixed(1), '| normal', tNormal.toFixed(1), '| difficile', tDifficile.toFixed(1));
   assert.deepEqual(run1.r.cars.map((car) => car.finishTime), run2.r.cars.map((car) => car.finishTime));
   console.log('arcade bots (6, 3 tours, seed 3) :', run1.r.cars.map((car) => `${car.id} ${car.lapTimes.map((x) => x.toFixed(1)).join('/')}`).join(' | '),
     '| événements', JSON.stringify(run1.log.reduce((m, e) => ({ ...m, [e.type]: (m[e.type] || 0) + 1 }), {})));
