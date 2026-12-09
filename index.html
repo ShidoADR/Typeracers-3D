@@ -1370,7 +1370,8 @@ const carStyles = {
     label: 'F1',
     dust: { size: 0.3, rate: 0.7, back: 0.3, spread: 0.8, rise: 0.5, decay: 1.6 },
     sound: { kind: 'engine', file: 'moteur_coupe.wav', idle: 1.3, top: 3.2, gain: 0.55, cutoff: 5000 },
-    seat: [0, 0.12, 0.2, 0.8],
+    seat: [0, 0.26, 0.15, 0.8],
+    rider: 'f1',
     door: [0.45, -0.55], // numéro sur les pontons latéraux
     decal: 0.35,
     flame: [0, 0.45],
@@ -1484,15 +1485,20 @@ const paintByColor = new Map();
 // (la main passe par-dessus, doigts vers l'avant puis refermés autour).
 // volant des voitures : tore centré en `center` (repère du conducteur), dans un plan incliné de `tilt` sur la verticale ; les mains
 // tiennent la jante à `handAngle` du haut (10 h et 2 h), la paume sur l'extérieur de la jante et les doigts qui passent par-devant.
-const steeringWheel = { center: [0, 1.07, 0.49], radius: 0.19, tube: 0.018, tilt: 0.436, handAngle: Math.PI / 3 };
-const wheelGrips = [1, -1].map((side) => {
-  const { center: [cx, cy, cz], radius, tube, tilt, handAngle: a } = steeringWheel;
+// La F1 a son propre volant : petit, presque vertical, tenu à 9 h et 3 h, contre la poitrine du pilote à demi couché.
+const steeringWheels = {
+  voiture: { center: [0, 1.07, 0.49], radius: 0.19, tube: 0.018, tilt: 0.436, handAngle: Math.PI / 3 },
+  f1: { center: [0, 0.6, -0.05], radius: 0.14, tube: 0.02, tilt: 0.25, handAngle: Math.PI / 2 },
+};
+const gripsOn = ({ center: [cx, cy, cz], radius, tube, tilt, handAngle: a }) => [1, -1].map((side) => {
   const point = [side * radius * Math.sin(a), cy + radius * Math.cos(a) * Math.cos(tilt), cz - radius * Math.cos(a) * Math.sin(tilt)];
   return [...point, tube, [side * Math.cos(a), -Math.sin(a) * Math.cos(tilt), Math.sin(a) * Math.sin(tilt)]];
 });
 const riderPoses = {
   // assis dans une voiture : le bassin sur le siège, les cuisses vers l'avant, les pieds sur les pédales (repère du conducteur : `seat` le place dans la voiture)
-  voiture: { driver: true, hips: [0, 0.66, -0.06], lean: 0.05, grips: wheelGrips, slope: -Math.tan(steeringWheel.tilt), feet: [[0.13, 0.5, 0.62], [-0.13, 0.5, 0.62]], toe: [0, -0.3, 1], knee: [0.25, 1, 0.3], elbow: [1, -0.3, -0.3], thumb: 0 },
+  voiture: { driver: true, wheel: steeringWheels.voiture, hips: [0, 0.66, -0.06], lean: 0.05, grips: gripsOn(steeringWheels.voiture), slope: -Math.tan(steeringWheels.voiture.tilt), feet: [[0.13, 0.5, 0.62], [-0.13, 0.5, 0.62]], toe: [0, -0.3, 1], knee: [0.25, 1, 0.3], elbow: [1, -0.3, -0.3], thumb: 0 },
+  // à demi couché dans le cockpit de la F1 : bassin au plancher, buste renversé en arrière (`lean` négatif), jambes tendues dans le nez, genoux un peu relevés
+  f1: { driver: true, wheel: steeringWheels.f1, hips: [0, 0.3, -0.1], lean: -0.8, grips: gripsOn(steeringWheels.f1), slope: -Math.tan(steeringWheels.f1.tilt), feet: [[0.12, 0.42, 0.75], [-0.12, 0.42, 0.75]], toe: [0, 0.5, 0.6], knee: [0.15, 1, 0.2], elbow: [1, -0.5, -0.3], thumb: 0 },
   moto: { hips: [0, 0.87, -0.36], lean: 1.05, grips: [[0.266, 0.89, 0.389, 0.02, [0.72, -0.334, -0.608]], [-0.266, 0.89, 0.389, 0.02, [-0.72, -0.334, -0.608]]], slope: 0.35, feet: [[0.2, 0.49, -0.2], [-0.2, 0.49, -0.2]], toe: [0, -0.12, 0.17], knee: [0.5, 0.15, 1], elbow: [1.5, -0.3, -0.2] },
   // debout sur le plateau (dessus à y = 0,24 derrière, 0,26 devant, l'avant du pied sur le point le plus haut), semelles à plat : la cheville est à 0,079 au-dessus de la semelle
   // à califourchon à la base du cou du T-Rex (repère de la créature au repos, au ralenti : dos à 1,71 m, cou dessus à 1,71 m en z = 1,05), mains sur les épaules du cou
@@ -1503,9 +1509,8 @@ const riderPoses = {
 const helmetMaterial = new THREE.MeshStandardMaterial({ color: 0xe6e6e6, roughness: 0.15, metalness: 0 });
 const visorMaterial = new THREE.MeshStandardMaterial({ color: 0x050508, roughness: 0.05, metalness: 0.9 });
 const wheelMaterial = new THREE.MeshStandardMaterial({ color: 0x050505, roughness: 0.9, metalness: 0 });
-const wheelGeometry = new THREE.TorusGeometry(steeringWheel.radius, steeringWheel.tube, 12, 48);
 const helmetFit = 0.64; // rayon du casque en longueur d'os de la tête : assez large pour englober les cheveux
-function dressDriver(rider) {
+function dressDriver(rider, steeringWheel) {
   rider.updateMatrixWorld(true);
   const head = rider.getObjectByName('mixamorigHead');
   const size = 0.2; // longueur de l'os de la tête : le glb n'a pas d'os de bout de tête
@@ -1521,7 +1526,7 @@ function dressDriver(rider) {
   visor.scale.set(0.85, 0.42, 0.3);
   visor.position.set(0, 0, size * 0.5 * helmetFit / 0.58);
   gear.add(shell, visor);
-  const wheel = new THREE.Mesh(wheelGeometry, wheelMaterial);
+  const wheel = new THREE.Mesh(new THREE.TorusGeometry(steeringWheel.radius, steeringWheel.tube, 12, 48), wheelMaterial); // une géométrie par pose : riderTemplates ne pose qu'une fois par type
   wheel.position.set(...steeringWheel.center);
   wheel.rotation.x = -steeringWheel.tilt;
   rider.add(wheel);
@@ -1646,7 +1651,7 @@ function poseRider(rider, { hips: hipsAt, lean, grips, slope, feet, toe, knee, e
 // une seule pose calculée par type de véhicule, clonée à chaque véhicule
 const riderTemplates = Object.fromEntries(Object.entries(riderPoses).map(([key, pose]) => {
   const source = pose.driver ? driverSource : riderSource;
-  return [key, source && poseRider(pose.driver ? dressDriver(cloneSkinned(source)) : cloneSkinned(source), pose)];
+  return [key, source && poseRider(pose.driver ? dressDriver(cloneSkinned(source), pose.wheel) : cloneSkinned(source), pose)];
 }));
 
 function seatPilot(body, style, bone) {

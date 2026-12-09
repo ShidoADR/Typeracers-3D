@@ -256,7 +256,7 @@ function writeGlb(file, nodesSpec) {
 
 // ---------- F1 : quatre roues nommées d'après leur maillage source (Wheel1..4_*), carrosserie = BrightGrey ----------
 const F1 = {
-  length: 5, // m
+  length: 4.2, // m (la rallye en fait 4,2)
   lift: 0.07, // le bas des pneus à 7 cm de l'origine : le décalage de profondeur de la route en mange sinon quelques centimètres (comme moto)
   materialOf: (name) => (name.endsWith('BrightGrey_0') ? 'paint' : name.endsWith('Wheels_0') ? 'tire' : name.endsWith('Tires_0') ? 'rim' : 'dark'),
 };
