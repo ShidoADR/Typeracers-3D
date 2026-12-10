@@ -34,9 +34,9 @@ const ROUTES = {
 
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function telecharger(id, tentatives = 14) {
-  const { bbox, filtre } = ROUTES[id];
-  const requete = `[out:json][timeout:90];way${filtre}(${bbox.join(',')});out geom;`;
+const requeteRoute = (id) => `[out:json][timeout:90];way${ROUTES[id].filtre}(${ROUTES[id].bbox.join(',')});out geom;`;
+// Envoie une requête Overpass (POST, miroir et attente croissante) et rend le texte brut de la réponse ; `id` ne sert qu'aux messages.
+async function telecharger(id, tentatives = 14, requete = requeteRoute(id)) {
   for (let essai = 0; essai < tentatives; essai++) {
     const url = ENDPOINTS[essai % ENDPOINTS.length];
     try {
@@ -252,7 +252,7 @@ function choisir(P, rvise, debutMax = Infinity) {
 function controlesDe(c) {
   const tournee = tourner(c.lisse, c.angle), [x0, x1, z0, z1] = boite(tournee), cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
   const place = (p) => tourner(p, c.angle).map(([x, z]) => [x - cx, z - cz]);
-  return { controles: douglasPeucker(place(c.lisse), LIM.dp).map(([x, z]) => [Math.round(x * 10) / 10, Math.round(z * 10) / 10]), place };
+  return { cx, cz, controles: douglasPeucker(place(c.lisse), LIM.dp).map(([x, z]) => [Math.round(x * 10) / 10, Math.round(z * 10) / 10]), place };
 }
 function mesurer(THREE, controles) {
   const courbe = new THREE.CatmullRomCurve3(controles.map(([x, z]) => new THREE.Vector3(x, 0, z)), false, 'centripetal');
@@ -294,11 +294,11 @@ async function traiter(id, options, THREE) {
   const P = formeReelle(THREE, chemin);
   if (options.svg) { fs.mkdirSync(options.svg, { recursive: true }); ecrireSvg(path.join(options.svg, `${id}_chemin.svg`), P, P.slice(0, 2), `${id} : chemin réel complet (non mis à l'échelle)`); }
   console.log(`${id} : chemin réel ${(longueurDe(P) / 1000).toFixed(2)} km, ${P.length} échantillons`);
-  let rvise = LIM.rayonVise, c, mesure, controles, place;
+  let rvise = LIM.rayonVise, c, mesure, controles, place, cx, cz;
   for (let essai = 0; essai < 12; essai++) {
     c = choisir(P, rvise, config.debutMax);
     if (!c) throw new Error(`${id} : aucune fenêtre ne respecte les contraintes jusqu'à l'échelle 4`);
-    ({ controles, place } = controlesDe(c));
+    ({ controles, place, cx, cz } = controlesDe(c));
     mesure = mesurer(THREE, controles);
     if (conforme(mesure)) break;
     rvise += 1;
@@ -314,7 +314,9 @@ async function traiter(id, options, THREE) {
   console.log(resume);
   if (!options.sansEcrire) ecrireTrackJs(id, controles, resume);
   if (options.svg) { fs.mkdirSync(options.svg, { recursive: true }); ecrireSvg(path.join(options.svg, `${id}.svg`), reelEchelle, jouable, resume.slice(0, 110)); }
-  return { id, echelle: c.s, adouci, deviation: c.deviation, ecart, longueur: mesure.longueur, rayon: mesure.rayon, ecartSoi: mesure.ecart, emprise: mesure.emprise, points: controles.length, debut: versGeo(debut), fin: versGeo(fin) };
+  // Transformation du repère OSM projeté (m depuis le centre de la bbox, x est, z sud) vers le repère du jeu : g = Rot(angle) * (s * p) - décalage. Le décor réel s'y plie (tools/extraire_decor.js).
+  const transform = { centre: [(config.bbox[0] + config.bbox[2]) / 2, (config.bbox[1] + config.bbox[3]) / 2], terre: EARTH, echelle: c.s, angle: c.angle, decalage: [cx, cz] };
+  return { transform, controles, reel: reelEchelle, lisse: place(c.lisse), id, echelle: c.s, adouci, deviation: c.deviation, ecart, longueur: mesure.longueur, rayon: mesure.rayon, ecartSoi: mesure.ecart, emprise: mesure.emprise, points: controles.length, debut: versGeo(debut), fin: versGeo(fin) };
 }
 
 async function main() {
@@ -324,6 +326,7 @@ async function main() {
   const THREE = await import(pathToFileURL(path.join(ROOT, 'vendor/three/build/three.module.js')));
   const rapports = [];
   for (const id of cible === 'tout' ? Object.keys(ROUTES) : [cible]) rapports.push(await traiter(id, options, THREE));
-  console.log(JSON.stringify(rapports, null, 1));
+  console.log(JSON.stringify(rapports.map(({ transform, controles, reel, lisse, ...reste }) => reste), null, 1));
 }
-main().catch((error) => { console.error(error.message); process.exit(1); });
+module.exports = { traiter, telecharger, ROUTES, projeteur, tourner, EARTH, USER_AGENT, ENDPOINTS, pause, douglasPeucker, distancePolyligne };
+if (require.main === module) main().catch((error) => { console.error(error.message); process.exit(1); });

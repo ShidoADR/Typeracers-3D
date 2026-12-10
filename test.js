@@ -1515,6 +1515,73 @@ async function checkRealMapsOnline() {
   assert(!rooms.has(ana.roomId));
 }
 
+// Décor réel des 4 cartes de sprint (assets/maps/<id>.json, produit par tools/extraire_decor.js) : lu sur disque, sans réseau ; three vient de vendor/.
+async function checkRealMapDecor() {
+  const THREE = await import(require('node:url').pathToFileURL(path.join(__dirname, 'vendor/three/build/three.module.js')));
+  const { buildSprint } = new Function('THREE', `${fs.readFileSync(path.join(__dirname, 'track.js'), 'utf8')}; return { buildSprint };`)(THREE);
+  const { repere, CREDITS } = require('./tools/extraire_decor');
+  const segDist = (px, pz, a, b) => { const dx = b[0] - a[0], dz = b[1] - a[1], l2 = dx * dx + dz * dz, t = l2 ? Math.max(0, Math.min(1, ((px - a[0]) * dx + (pz - a[1]) * dz) / l2)) : 0; return Math.hypot(px - a[0] - t * dx, pz - a[1] - t * dz); };
+  const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const croise = (a, b, c, d) => cross(a, b, c) * cross(a, b, d) < 0 && cross(c, d, a) * cross(c, d, b) < 0;
+  const pairs = (flat) => { const r = []; for (let i = 0; i < flat.length; i += 2) r.push([flat[i], flat[i + 1]]); return r; };
+  const stats = {};
+  for (const id of ['turini', 'monaco', 'tichka', 'mulholland']) {
+    const file = path.join(__dirname, 'assets/maps', `${id}.json`), raw = fs.readFileSync(file, 'utf8'), m = JSON.parse(raw);
+    assert(raw.length <= 600 * 1024, `${id} : ${Math.round(raw.length / 1024)} Ko > 600 Ko`);
+    assert.deepEqual([m.format, m.id], [1, id]);
+    for (const key of ['transform', 'calage', 'facades', 'buildings', 'water', 'landcover', 'trees', 'roadside', 'tunnels', 'otherRoads', 'terrain', 'credits']) assert(key in m, `${id} : champ ${key}`);
+    assert.deepEqual(m.credits, CREDITS);
+    assert(m.credits[0].includes('OpenStreetMap') && m.credits[0].includes('ODbL') && m.credits[1].includes('Terrain Tiles'));
+    const pts = buildSprint(id).points.map((v) => [v.x, v.z]), n = pts.length, L = m.emprise;
+    assert.equal(m.calage.points, n);
+
+    // transformation : le tracé du jeu retombe sur les routes OSM projetées avec la transformation enregistrée, à l'écart de calage près (adoucissement du tracé compris)
+    const { vers } = repere(m.transform), osm = JSON.parse(fs.readFileSync(path.join(__dirname, 'tools/osm', `${id}.json`), 'utf8'));
+    const ways = osm.elements.filter((e) => e.type === 'way' && e.geometry).map((e) => e.geometry.map((q) => vers(q.lat, q.lon)));
+    let pire = 0;
+    for (let i = 0; i < n; i += 3) pire = Math.max(pire, Math.min(...ways.flatMap((w) => w.slice(1).map((q, k) => segDist(pts[i][0], pts[i][1], w[k], q)))));
+    assert(pire <= m.calage.ecartMaxTraceReel + 0.5, `${id} : tracé à ${pire.toFixed(1)} m des routes OSM transformées (calage annoncé ${m.calage.ecartMaxTraceReel})`);
+    assert(m.calage.ecartMaxTraceReel <= 16 && m.calage.ecartMaxTraceLisse <= 6, `${id} : calage ${JSON.stringify(m.calage)}`);
+
+    // terrain : dimensions, entiers finis, 0 sur l'axe (y compris derrière les murs d'extrémité)
+    const t = m.terrain;
+    assert.equal(t.nx, 2 * L / t.step + 1);
+    assert.equal(t.h.length, t.nx * t.nz);
+    assert(t.h.every(Number.isInteger), `${id} : hauteurs entières (dm)`);
+    const hAt = (x, z) => { const fx = (x - t.origin[0]) / t.step, fz = (z - t.origin[1]) / t.step, i = Math.min(t.nx - 2, Math.floor(fx)), j = Math.min(t.nz - 2, Math.floor(fz)), a = fx - i, b = fz - j, v = (k, l) => t.h[l * t.nx + k]; return ((v(i, j) * (1 - a) + v(i + 1, j) * a) * (1 - b) + (v(i, j + 1) * (1 - a) + v(i + 1, j + 1) * a) * b) / 10; };
+    for (const [x, z] of pts) assert(Math.abs(hAt(x, z)) <= 0.1, `${id} : terrain ${hAt(x, z)} m sur l'axe`);
+    const relief = Math.max(...t.h) / 10 - Math.min(...t.h) / 10;
+    assert(Math.abs(t.max - Math.max(...t.h) / 10) < 0.1 && Math.abs(t.min - Math.min(...t.h) / 10) < 0.1);
+
+    // couloir libre : bâtiments, arbres, murets, glissières, lampadaires à >= 8 + 3 m de l'axe, prolongé de 60 m derrière chaque extrémité
+    const ext = (a, b) => [b[0] + (b[0] - a[0]) / Math.hypot(b[0] - a[0], b[1] - a[1]) * 60, b[1] + (b[1] - a[1]) / Math.hypot(b[0] - a[0], b[1] - a[1]) * 60];
+    const axe = [ext(pts[2], pts[0]), ...pts, ext(pts[n - 3], pts[n - 1])], lim = m.couloirLibre;
+    const segsAxe = axe.slice(1).map((q, k) => [axe[k], q]);
+    const loin = (ligne, ferme) => { // distance minimale d'une polyligne (flat) à l'axe >= lim ; 0 si croisement
+      const p = pairs(ligne), arretes = p.slice(1).map((q, k) => [p[k], q]); if (ferme) arretes.push([p.at(-1), p[0]]);
+      const x0 = Math.min(...p.map((q) => q[0])) - lim, x1 = Math.max(...p.map((q) => q[0])) + lim, z0 = Math.min(...p.map((q) => q[1])) - lim, z1 = Math.max(...p.map((q) => q[1])) + lim;
+      for (const [a, b] of segsAxe) {
+        if (Math.max(a[0], b[0]) < x0 || Math.min(a[0], b[0]) > x1 || Math.max(a[1], b[1]) < z0 || Math.min(a[1], b[1]) > z1) continue;
+        for (const [c, d] of arretes) if (croise(a, b, c, d) || segDist(c[0], c[1], a, b) < lim - 1e-6 || segDist(d[0], d[1], a, b) < lim - 1e-6 || segDist(a[0], a[1], c, d) < lim - 1e-6 || segDist(b[0], b[1], c, d) < lim - 1e-6) return false;
+      }
+      return true;
+    };
+    m.buildings.forEach((b) => assert(loin(b.p, true), `${id} : bâtiment dans le couloir ${b.p.slice(0, 2)}`));
+    const points = [m.trees.isolated, ...m.trees.rows, m.roadside.lamps];
+    for (const flat of points) for (const q of pairs(flat)) assert(loin([...q, ...q], false), `${id} : arbre ou lampadaire dans le couloir ${q}`);
+    for (const k of ['guardrail', 'wall', 'retaining']) m.roadside[k].forEach((l) => assert(loin(l, false), `${id} : ${k} dans le couloir`));
+    // tout reste dans l'emprise
+    for (const flat of [...m.buildings.map((b) => b.p), ...m.water.map((e) => e.p), ...m.landcover.map((e) => e.p), ...m.otherRoads.flatMap((r) => r.lines)]) assert(flat.every((v) => Number.isFinite(v) && Math.abs(v) <= L + 1e-6), `${id} : coordonnée hors emprise`);
+    m.tunnels.forEach(([a, b]) => assert(Number.isInteger(a) && Number.isInteger(b) && a >= 0 && a < b && b < n));
+    m.buildings.forEach((b) => assert(b.p.length >= 6 && b.h > 0 && b.c >= 0 && b.c < m.facades.length && typeof b.t === 'string'));
+    stats[id] = { m, relief };
+  }
+  assert(stats.monaco.m.water.some((e) => e.k === 'sea') && stats.monaco.m.buildings.length >= 300 && stats.monaco.m.tunnels.length >= 1 && Number.isFinite(stats.monaco.m.terrain.seaLevel));
+  assert(stats.turini.relief >= 100, `turini : relief ${stats.turini.relief}`);
+  assert(stats.tichka.relief >= 100 && stats.tichka.m.buildings.length < 100 && stats.tichka.m.buildings.length < stats.monaco.m.buildings.length / 10);
+  assert(stats.mulholland.m.buildings.filter((b) => b.t === 'house').length >= 10 && stats.mulholland.m.landcover.some((e) => e.k === 'scrub'));
+}
+
 checkPunctureRule()
   .then(checkArcade)
   .then(checkArcadeCombat)
@@ -1546,6 +1613,7 @@ checkPunctureRule()
   .then(checkSprintSnapshot)
   .then(checkCourseSprintOnline)
   .then(checkRealMapsOnline)
+  .then(checkRealMapDecor)
   .then(() => {
     console.log('OK');
     process.exit(0);

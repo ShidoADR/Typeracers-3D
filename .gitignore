@@ -1,0 +1,4 @@
+
+# Caches bruts du décor réel (refaits par tools/extraire_decor.js, ~12 Mo)
+tools/osm/decor-*.json
+tools/osm/dem-*/
