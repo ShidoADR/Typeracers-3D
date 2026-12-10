@@ -27,7 +27,8 @@ const keyBackdateMs = 1000;
 const palette = [0xff3b1f, 0x2f7bff, 0x2fd67b, 0xffd21a, 0xb04dff, 0x19d3da, 0xff5fa2, 0xf2f2f2, 0xff8c1a, 0x8cff1a, 0x1a3cff, 0x8b5a2b];
 const carModels = ['rallye', 'coupe', 'pickup', 'buggy', 'f1', 'moto', 'trottinette', 'trex'];
 // Cartes : la liste vient de track.js (trackMaps). Une carte réelle (kind 'reel') n'existe qu'en sprint de course : partout ailleurs elle retombe sur son style de base.
-const trackMaps = vm.runInContext(`${fs.readFileSync(path.join(__dirname, 'track.js'), 'utf8')}\n;trackMaps`, vm.createContext({}));
+const trackContext = vm.createContext({});
+const trackMaps = vm.runInContext(`${fs.readFileSync(path.join(__dirname, 'track.js'), 'utf8')}\n;trackMaps`, trackContext);
 const mapNames = trackMaps.map(({ id }) => id);
 const realMapStyle = new Map(trackMaps.filter(({ kind }) => kind === 'reel').map(({ id, style }) => [id, style]));
 const fitMap = (room) => { if (realMapStyle.has(room.map) && !(room.mode === 'course' && room.format === 'sprint')) room.map = realMapStyle.get(room.map); };
@@ -276,10 +277,23 @@ function courseLobby(room) {
     players: membersOf(room).map(({ id, name, color, model }) => ({ id, name, color, model })),
     phase: course ? course.phase : 'lobby',   // 'lobby' | 'racing' | 'over'
     raceId: course ? course.raceId : 0,
-    // De quoi recréer la course à l'identique côté client : createArcadeRace({ track, drivers, laps, trackWidth, seed, difficulty }),
+    // De quoi recréer la course à l'identique côté client : createArcadeRace({ track, barriers, drivers, laps, trackWidth, seed, difficulty }) (barriers : déjà calculées ici,
+    // à passer telles quelles ; le client peut aussi les refaire par trackBarriers(track, map, decor.barriers)),
     // avec buildTrack() si format = 'circuit', buildSprint(map) si format = 'sprint' (laps vaut alors 1).
-    race: course ? { raceId: course.raceId, format: course.format, map: course.map, seed: course.seed, laps: course.race.laps, trackWidth: course.race.trackWidth, difficulty: course.difficulty, drivers: course.drivers } : null,
+    race: course ? { raceId: course.raceId, format: course.format, map: course.map, seed: course.seed, laps: course.race.laps, trackWidth: course.race.trackWidth, difficulty: course.difficulty, drivers: course.drivers, barriers: course.race.barriers } : null,
   };
+}
+
+// Barrières latérales de la piste d'une course (track.js, trackBarriers) : base par règle, ou lues dans assets/maps/<id>.json pour une carte réelle de sprint.
+// `map` = room.map (l'id de la carte en sprint, son style pour un circuit : voir fitMap).
+const realBarriersCache = new Map();
+function courseBarriers(track, map) {
+  let real;
+  if (realMapStyle.has(map)) {
+    if (!realBarriersCache.has(map)) realBarriersCache.set(map, JSON.parse(fs.readFileSync(path.join(__dirname, 'assets/maps', `${map}.json`), 'utf8')).barriers);
+    real = realBarriersCache.get(map);
+  }
+  return JSON.parse(JSON.stringify(vm.runInContext('trackBarriers', trackContext)(track, map, real))); // JSON : objets de ce contexte, pas du contexte vm
 }
 
 let courseCounter = 0;
@@ -291,7 +305,7 @@ function startCourse(room, track, trackWidth, now = Date.now()) {
   const drivers = [...humans, ...bots];
   const difficulty = room.opponents === 'aucun' ? 'normal' : room.opponents;
   const seed = crypto.randomInt(1, 0xffffffff);
-  const race = arcade.createArcadeRace({ track, drivers, laps: room.laps, trackWidth, seed, difficulty });
+  const race = arcade.createArcadeRace({ track, barriers: courseBarriers(track, room.map), drivers, laps: room.laps, trackWidth, seed, difficulty });
   room.course = { raceId: ++courseCounter, race, drivers, seed, difficulty, format: track.closed ? 'circuit' : 'sprint', map: track.map ?? room.map, phase: 'racing', startedAt: now, lastAt: now, nextFrameAt: now, events: [] };
   for (const player of room.members.values()) player.drive = { seq: -1, input: {}, at: 0, fireCount: 0, swapCount: 0, fireQueue: [], swapQueue: 0 };
   broadcast(room);
@@ -582,4 +596,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { server, corpus, drawRaceText, looksInhuman, replayKey, rooms, courseTick, getTrack };
+module.exports = { server, corpus, drawRaceText, looksInhuman, replayKey, rooms, courseTick, getTrack, courseBarriers };

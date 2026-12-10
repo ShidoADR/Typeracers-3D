@@ -21,6 +21,10 @@
 // (predictArcadeCar sur une copie de l'état serveur, avec la dernière entrée envoyée, pendant ~RTT/2 + âge de l'instantané) :
 // écart e = serveur - prédit ; si |e| > 6 m ou tête-à-queue/épave, saut direct ; sinon correction exponentielle e *= 1 - exp(-10·dt) par image
 // (position, cap ; la vitesse se recale d'un coup). Les autres voitures s'interpolent entre deux instantanés (serverTime) avec ~100 ms de retard.
+// Bords : `barriers` (voir track.js trackBarriers ; createArcadeRace({ track, barriers }) ou track.barriers, sinon un mur partout) dit où le bord de la route est un
+// mur (événement wallHit). Ailleurs la voiture sort : offRoad (booléen, événement offRoad {id,on}) tant qu'elle est au-delà du bord et à moins de SHOULDER m (accotement :
+// vitesse de pointe et adhérence réduites) ; au-delà, ou après OFFTRACK_TIME s cumulées sans revenir (offTime), elle est « hors piste » : événement offTrack {id}, wrecked ET
+// offTrack vrais pendant WRECK_TIME (même traitement que l'épave, sans dégâts), puis réapparition sur la piste (respawn) et fantôme ; offTracks = compteur par voiture.
 // Course : pickups (caisses), boostPads (plaques au sol {id,index,lateral,x,z,heading,width,length}), mines, projectiles. Tous les « Until/At » sont en race.time (s).
 const arcade = (() => {
   // ---- Réglages (tout se calibre ici) ----
@@ -67,6 +71,13 @@ const arcade = (() => {
   const WALL_ALIGN = 0.35;         // part du cap recalée sur la piste, × sinus d'impact
   const WALL_HIT_MIN = 2;          // m/s de vitesse normale pour émettre l'événement
   const WALL_HIT_COOLDOWN = 0.3;   // s entre deux événements d'une même voiture
+  // Hors route (là où le bord n'a pas de barrière, voir track.js trackBarriers) : accotement puis hors piste
+  const SHOULDER = 6;              // m au-delà du bord de la route (trackWidth / 2) où la voiture roule sur l'accotement ; au-delà : hors piste
+  const OFFTRACK_TIME = 2.5;       // s cumulées sur l'accotement, sans revenir sur la route, avant d'être déclaré hors piste
+  const OFFROAD_TOP = 0.55;        // facteur sur la vitesse de pointe hors route
+  const OFFROAD_GRIP = 0.7;        // facteur sur l'adhérence hors route
+  const OFFROAD_DRAG = 14;         // m/s² : retour à la vitesse de pointe réduite (s'ajoute à la perte d'accélération au-dessus d'elle)
+  const OFFROAD_HYST = 0.5;        // m : on ne repasse « sur la route » que cette marge en deçà du bord (pas de clignotement)
   // Bots
   // Niveaux : pad = probabilité qu'un bot vise une plaque donnée ; speed = facteur sur la vitesse visée (plafond 1,03 du max), margin = part du yaw disponible que le bot ose
   // utiliser, react = facteur de réactivité du volant, delay = facteur sur le délai entre deux usages de bonus. 'normal' = base.
@@ -81,6 +92,8 @@ const arcade = (() => {
   const BOT_BRAKE_HORIZON = 160;   // m scrutés pour la courbure à venir
   const BOT_OFFSET_MAX = 3.5;      // m de décalage latéral maximal
   const BOT_STEER_GAIN = 2.6;
+  const BOT_EDGE_LOOK = 0.6;       // s : un bot qui, à sa vitesse latérale actuelle, sortirait de la route sur un bord sans barrière dans ce délai, freine et se redresse
+  const BOT_RECOVER_SPEED = 10;    // m/s : un bot sorti de la route freine jusque-là et vise l'axe, pour revenir avant le hors piste
   // Dégâts et épave
   const MAX_HEALTH = 100;
   const WALL_DMG_MIN = 10;         // m/s de vitesse normale sous lesquels un bord ne coûte rien
@@ -245,7 +258,15 @@ const arcade = (() => {
     car.lateral = (car.x - points[best].x) * -t.z + (car.z - points[best].z) * t.x;
   }
 
-  function createArcadeRace({ track, drivers, laps = DEFAULT_LAPS, trackWidth = DEFAULT_TRACK_WIDTH, seed = 1, difficulty = 'normal' }) {
+  // Tables de murs par côté (index 0 : lateral < 0, index 1 : lateral > 0) : 1 là où une barrière couvre l'indice. Les intervalles 'end' (side 0) n'y sont pas.
+  function wallTable(list, count) {
+    const table = [new Uint8Array(count), new Uint8Array(count)];
+    for (const { side, i0, i1 } of list) if (side) table[side > 0 ? 1 : 0].fill(1, Math.max(0, i0), Math.min(count - 1, i1) + 1);
+    return table;
+  }
+  const wallAt = (race, side, index) => race.wall[side > 0 ? 1 : 0][index] === 1;
+
+  function createArcadeRace({ track, barriers, drivers, laps = DEFAULT_LAPS, trackWidth = DEFAULT_TRACK_WIDTH, seed = 1, difficulty = 'normal' }) {
     const level = DIFFICULTIES[difficulty];
     if (!level) throw new Error(`difficulté inconnue : ${difficulty}`);
     const count = track.points.length;
@@ -254,11 +275,14 @@ const arcade = (() => {
     if (!closed) laps = 1; // un sprint n'a qu'un passage
     // Sprint : ligne de départ et d'arrivée à OPEN_LINE_MARGIN m des extrémités (grille derrière la première, dégagement derrière la seconde). Circuit : la ligne est l'échantillon 0.
     const startIndex = closed ? 0 : Math.round(OPEN_LINE_MARGIN / spacing), finishIndex = closed ? 0 : count - 1 - Math.round(OPEN_LINE_MARGIN / spacing);
+    // Barrières : celles passées, sinon track.barriers ; ni l'une ni l'autre = un mur partout des deux côtés (comportement d'avant les barrières).
+    const list = barriers || track.barriers || [-1, 1].map((side) => ({ side, i0: 0, i1: count - 1, kind: 'wall' }));
     const rng = makeRng(seed);
     const rand = makeRng((seed ^ 0x9E3779B9) >>> 0); // flux séparé : tirages des bonus, bots, tête-à-queue
     const race = {
       rand, nextId: 1, pickups: [], mines: [], projectiles: [],
       track, count, spacing, laps, trackWidth, closed, startIndex, finishIndex, curvature: curvatureTable(track, spacing),
+      barriers: list, wall: wallTable(list, count),
       clock: 0, time: 0, countdown: COUNTDOWN, started: false, over: false, acc: 0,
       events: [], cars: [], humanFinishAt: null,
     };
@@ -274,7 +298,7 @@ const arcade = (() => {
         trackIndex: wrapIdx(race, Math.round(startIndex - back / spacing)),
         lateral: 0, lapsDone: 0, lap: 1, cum: 0, progress: 0, lapStart: 0, lapTimes: [], bestLap: null,
         finished: false, finishTime: 0, wallImpact: 0, wallCooldown: 0, lastInput: idle(),
-        health: MAX_HEALTH, wrecked: false, wreckUntil: 0, ghostUntil: 0, carCooldown: 0,
+        health: MAX_HEALTH, wrecked: false, wreckUntil: 0, ghostUntil: 0, carCooldown: 0, offRoad: false, offTime: 0, offTrack: false, offTracks: 0,
         bonuses: [], boostUntil: 0, padBoostUntil: 0, padReadyAt: {}, shieldUntil: 0, pickReadyAt: 0, hitAt: -Infinity, hitKind: null,
         fireHeld: false, swapHeld: false, pending: { fire: false, back: false, swap: false },
         wrongWay: false, ww: { bad: 0, good: 0, pos: 0, peak: 0, last: 0 },
@@ -386,12 +410,16 @@ const arcade = (() => {
   function botInput(race, car) {
     const bot = car.bot, st = STYLES[car.style], sp = race.spacing;
     const speed = Math.max(0, car.speed);
-    const pad = botPad(race, car); // en approche d'une plaque voulue : on vise la plaque elle-même, puis trajectoire ordinaire
+    const pad = car.offRoad ? null : botPad(race, car); // en approche d'une plaque voulue : on vise la plaque elle-même, puis trajectoire ordinaire
     const afterPad = race.boostPads.some((p) => (car.padReadyAt[p.id] || 0) > race.time); // sorti d'une plaque : se recentrer
     const avoid = pad || afterPad ? null : botAvoidPad(race, car);
-    const offset = afterPad ? 0 : avoid !== null ? avoid : clamp(Math.sin(bot.offsetPhase + race.time * bot.offsetFreq) * bot.offsetAmp,
+    // Sorti de la route (accotement), ou sur le point de sortir par un bord sans barrière : retour sur l'axe, vite fait. Un mur rattrapait ces dérapages avant.
+    const side = Math.sign(car.lateral), tn = race.track.tangents[car.trackIndex], gone = ((car.speed * Math.sin(car.heading) + car.lateralSpeed * -Math.cos(car.heading)) * -tn.z
+      + (car.speed * Math.cos(car.heading) + car.lateralSpeed * Math.sin(car.heading)) * tn.x) * side; // vitesse latérale vers l'extérieur, m/s
+    const out = car.offRoad || (!wallAt(race, side, car.trackIndex) && Math.abs(car.lateral) + gone * BOT_EDGE_LOOK > race.trackWidth / 2);
+    const offset = out || afterPad ? 0 : avoid !== null ? avoid : clamp(Math.sin(bot.offsetPhase + race.time * bot.offsetFreq) * bot.offsetAmp,
       -BOT_OFFSET_MAX, BOT_OFFSET_MAX);
-    const look = clamp(BOT_LOOK_MIN + speed * BOT_LOOK_TIME, BOT_LOOK_MIN, BOT_LOOK_MAX);
+    const look = out ? BOT_LOOK_MIN : clamp(BOT_LOOK_MIN + speed * BOT_LOOK_TIME, BOT_LOOK_MIN, BOT_LOOK_MAX);
     const target = pointAt(race, car.trackIndex + look / sp);
     let aimX = target.x + -target.tz * offset, aimZ = target.z + target.tx * offset;
     if (pad) { // de loin on vise la plaque ; de près, un point au-delà et vers le centre : on la traverse déjà redressé
@@ -415,6 +443,7 @@ const arcade = (() => {
         : (-k + Math.sqrt(k * k + 4 * (k / STEER_FALLOFF) * yawMax)) / (2 * k / STEER_FALLOFF);
       limit = Math.min(limit, Math.sqrt(safe * safe + 2 * BRAKE_DECEL * 0.6 * d));
     }
+    if (out) limit = Math.min(limit, BOT_RECOVER_SPEED);
     return {
       throttle: clamp((limit - speed) / 3, 0, 1),
       brake: clamp((speed - limit) / 4, 0, 1),
@@ -456,7 +485,7 @@ const arcade = (() => {
 
   function integrate(race, car, input) {
     const h = STEP, st = STYLES[car.style];
-    const boost = boostFactors(race, car), boosted = boost.active, top = st.top * boost.top;
+    const boost = boostFactors(race, car), boosted = boost.active, off = car.offRoad, top = st.top * boost.top * (off ? OFFROAD_TOP : 1);
     const brake = clamp(input.brake || 0, 0, 1);
     const throttle = boosted && brake === 0 ? 1 : clamp(input.throttle || 0, 0, 1);
     const steerIn = clamp(input.steer || 0, -1, 1), hb = !!input.handbrake;
@@ -467,7 +496,7 @@ const arcade = (() => {
     if (throttle === 0 && brake === 0) vf -= Math.sign(vf) * Math.min(Math.abs(vf), (COAST_DRAG * Math.abs(vf) + ROLL_RESISTANCE) * h);
     if (hb && vf > 0) vf = Math.max(0, vf - HANDBRAKE_DRAG * h);
     vf = Math.max(vf, -REVERSE_MAX);
-    if (vf > top) vf = Math.max(top, vf - OVERSPEED_DECAY * h); // retour doux après la nitro
+    if (vf > top) vf = Math.max(top, vf - (off ? OFFROAD_DRAG : OVERSPEED_DECAY) * h); // retour doux après la nitro ; hors route : traînée forte
     // Rotation du cap : la vitesse du monde est conservée, donc la part latérale naît du braquage.
     const yaw = YAW_RATE * st.yaw * massYaw(st) * car.steer * clamp(Math.abs(vf) / STEER_FULL_SPEED, 0, 1)
       / (1 + Math.abs(vf) / STEER_FALLOFF) * (hb ? HANDBRAKE_YAW : 1) * (vf < 0 ? -1 : 1);
@@ -476,13 +505,14 @@ const arcade = (() => {
     car.heading += -yaw * h;
     sin = Math.sin(car.heading); cos = Math.cos(car.heading);
     vf = vx * sin + vz * cos;
-    vl = (vx * -cos + vz * sin) * Math.exp(-GRIP * st.grip * (hb ? HANDBRAKE_GRIP / GRIP : 1) * h);
+    vl = (vx * -cos + vz * sin) * Math.exp(-GRIP * st.grip * (hb ? HANDBRAKE_GRIP / GRIP : 1) * (off ? OFFROAD_GRIP : 1) * h);
     vx = vf * sin + vl * -cos; vz = vf * cos + vl * sin;
     car.x += vx * h; car.z += vz * h;
     locate(race, car);
-    // Bords
-    const limit = race.trackWidth / 2 - st.half;
-    if (Math.abs(car.lateral) > limit) {
+    // Bords : mur là où une barrière couvre le côté, sinon la voiture sort (accotement, puis hors piste décidé par checkOffTrack)
+    const limit = race.trackWidth / 2 - st.half, walled = Math.abs(car.lateral) > limit && wallAt(race, car.lateral, car.trackIndex);
+    setOffRoad(race, car, !walled && Math.abs(car.lateral) > limit - (car.offRoad ? OFFROAD_HYST : 0));
+    if (walled) {
       const side = Math.sign(car.lateral), t = race.track.tangents[car.trackIndex];
       const ox = -t.z * side, oz = t.x * side; // normale sortante
       const excess = Math.abs(car.lateral) - limit;
@@ -510,6 +540,22 @@ const arcade = (() => {
     }
     car.speed = vf; car.lateralSpeed = vl;
     endWall(race, car);
+  }
+
+  function setOffRoad(race, car, on) {
+    car.offTime = on ? car.offTime + STEP : 0; // cumulé tant qu'on reste hors de la route, remis à zéro au retour
+    if (car.offRoad === on) return;
+    car.offRoad = on;
+    emit(race, { type: 'offRoad', id: car.id, on });
+  }
+
+  // Hors piste : au-delà de l'accotement, ou trop longtemps sur l'accotement. Même traitement que l'épave (arrêt, réapparition sur la piste
+  // après WRECK_TIME, fantôme), sans dégâts : `wrecked` est levé aussi, `offTrack` dit pourquoi.
+  function checkOffTrack(race, car) {
+    if (!race.started || !canInteract(car)) return;
+    if (Math.abs(car.lateral) <= race.trackWidth / 2 + SHOULDER && car.offTime < OFFTRACK_TIME) return;
+    car.wrecked = true; car.offTrack = true; car.offTracks++; car.wreckUntil = race.time + WRECK_TIME; car.boostUntil = 0; car.padBoostUntil = 0;
+    emit(race, { type: 'offTrack', id: car.id });
   }
 
   // Sprint : le début et la fin du tracé sont fermés. Au-delà du premier ou du dernier point, la voiture est ramenée sur la ligne
@@ -580,7 +626,8 @@ const arcade = (() => {
     const p = pointAt(race, car.trackIndex); // trackIndex inchangé : tours et progression intacts
     car.x = p.x; car.z = p.z; car.heading = Math.atan2(p.tx, p.tz);
     car.speed = 0; car.lateralSpeed = 0; car.steer = 0;
-    car.health = MAX_HEALTH; car.wrecked = false; car.ghostUntil = race.time + GHOST_TIME;
+    if (car.health <= 0) car.health = MAX_HEALTH; // un hors piste garde sa santé
+    car.wrecked = false; car.offTrack = false; setOffRoad(race, car, false); car.ghostUntil = race.time + GHOST_TIME;
     locate(race, car);
     emit(race, { type: 'respawn', id: car.id });
   }
@@ -606,7 +653,7 @@ const arcade = (() => {
     locate(race, car);
     endWall(race, car);
     const limit = race.trackWidth / 2 - STYLES[car.style].half;
-    if (Math.abs(car.lateral) <= limit) return;
+    if (Math.abs(car.lateral) <= limit || !wallAt(race, car.lateral, car.trackIndex)) return; // sans barrière, la voiture peut être poussée hors de la route
     const side = Math.sign(car.lateral), t = race.track.tangents[car.trackIndex];
     const ox = -t.z * side, oz = t.x * side, excess = Math.abs(car.lateral) - limit;
     car.x -= ox * excess; car.z -= oz * excess; car.lateral = side * limit;
@@ -628,7 +675,8 @@ const arcade = (() => {
     return { x: car.x - s * h, z: car.z - c * h, dx: 2 * s * h, dz: 2 * c * h, r: h };
   };
 
-  function collide(race, a, b) {
+  // kinematic : b est un obstacle hors course (prédiction client, voir predictArcadeCar) : même choc, sans événement, dégâts ni confinement de b.
+  function collide(race, a, b, kinematic = false) {
     const sa = STYLES[a.style], sb = STYLES[b.style];
     if (Math.hypot(a.x - b.x, a.z - b.z) > 2 * (sa.half + sb.half)) return;
     const A = capsule(a), B = capsule(b), { s, t } = closestParams(A, B);
@@ -650,17 +698,18 @@ const arcade = (() => {
       setV(a, va.x + dax, va.z + daz); setV(b, vb.x + dbx, vb.z + dbz);
       const ha = spin(a, dax, daz), hb = spin(b, dbx, dbz);
       if (approach >= CAR_HIT_EVENT) { rotateCar(a, ha); rotateCar(b, hb); } // un frottement ne fait pas pivoter
-      if (approach >= CAR_HIT_EVENT && (a.carCooldown <= 0 || b.carCooldown <= 0)) {
+      if (!kinematic && approach >= CAR_HIT_EVENT && (a.carCooldown <= 0 || b.carCooldown <= 0)) {
         a.carCooldown = b.carCooldown = CAR_HIT_COOLDOWN;
         emit(race, { type: 'carHit', a: a.id, b: b.id, intensity: approach });
       }
-      if (approach > CAR_HIT_MIN) {
+      if (!kinematic && approach > CAR_HIT_MIN) {
         const base = (approach - CAR_HIT_MIN) * CAR_HIT_DMG;
         hurt(race, a, base * clamp(2 * mb / (ma + mb), 0.5, 1.8), 'car', b.id);
         hurt(race, b, base * clamp(2 * ma / (ma + mb), 0.5, 1.8), 'car', a.id);
       }
     }
-    confine(race, a); confine(race, b);
+    confine(race, a);
+    if (!kinematic) confine(race, b);
   }
 
   function collisions(race) {
@@ -873,6 +922,7 @@ const arcade = (() => {
       const input = carInput(race, car, inputs);
       car.lastInput = input;
       integrate(race, car, input);
+      checkOffTrack(race, car);
       // Actions de bonus : front montant détecté dans stepArcade pour les humains, impulsion unique pour les bots.
       const act = car.bot ? input : { fire: car.pending.fire, fireBack: car.pending.back, swap: car.pending.swap };
       car.pending.fire = car.pending.swap = false;
@@ -900,7 +950,7 @@ const arcade = (() => {
   // race.events est vidé puis rempli : { type: 'go' | 'wallHit' | 'lap' | 'finish' | 'over'
   //   | 'carHit' {a,b,intensity} | 'damage' {id,amount,source,by} | 'wrecked' {id} | 'respawn' {id}
   //   | 'pickup' {id,bonus,crate} | 'bonusUsed' {id,bonus,back} | 'projectileHit' {id,owner,kind,projectile,x,z,blocked}
-  //   | 'mineHit' {id,owner,x,z,blocked} | 'shockwave' {id,x,z,radius} | 'shieldBlock' {id} | 'boost' {id} | 'boostPad' {id,pad} | 'wrongWay' {id,on}, time, ... }.
+  //   | 'mineHit' {id,owner,x,z,blocked} | 'shockwave' {id,x,z,radius} | 'shieldBlock' {id} | 'boost' {id} | 'boostPad' {id,pad} | 'wrongWay' {id,on} | 'offRoad' {id,on} | 'offTrack' {id}, time, ... }.
   function stepArcade(race, inputs, dt) {
     race.events = [];
     if (race.over) return race;
@@ -916,10 +966,12 @@ const arcade = (() => {
     return race;
   }
 
-  // ---- Prédiction client : UNE voiture, sans collisions, bonus ni tours ----
+  // ---- Prédiction client : UNE voiture, sans bonus ni tours ----
   // Mêmes pas fixes, même horloge, même physique et mêmes plaques que stepArcade (trajectoire identique pour une voiture seule sans bonus).
   // Fait avancer race.clock / race.time de dt : à n'employer que sur la course de prédiction. Les événements émis (bords, plaques) sont jetés.
-  function predictArcadeCar(race, id, input, dt) {
+  // others (facultatif) : les autres voitures au temps de la prédiction, { id, style, x, z, heading, speed, lateralSpeed, wrecked, finished, ghostUntil } ;
+  // obstacles cinématiques avancés à leur vitesse à chaque pas, que ma voiture heurte comme au serveur (repoussés, mais ni dégâts ni événement).
+  function predictArcadeCar(race, id, input, dt, others = []) {
     const car = race.cars.find((c) => c.id === id);
     if (!car || race.over) return car;
     const kept = race.events;
@@ -933,6 +985,12 @@ const arcade = (() => {
       car.px = car.x; car.pz = car.z; car.pheading = car.heading;
       car.lastInput = carInput(race, car, { [id]: input });
       integrate(race, car, car.lastInput);
+      checkOffTrack(race, car); // même décision que le serveur (déterministe pour une voiture seule) ; l'état serveur fait foi au prochain instantané
+      for (const other of others) {
+        const v = getV(other);
+        other.x += v.x * STEP; other.z += v.z * STEP;
+        if (race.started && canInteract(car) && !isGhost(race, car) && canInteract(other) && !isGhost(race, other)) collide(race, car, other, true);
+      }
       if (race.started) collectPads(race, [car]);
       updateWrongWay(race, car);
     }
@@ -953,6 +1011,7 @@ const arcade = (() => {
       cars: race.cars.map((c) => ({
         id: c.id, x: round(c.x, 2), z: round(c.z, 2), heading: round(c.heading, 3), speed: round(c.speed, 2), lateralSpeed: round(c.lateralSpeed, 2),
         steer: round(c.steer, 3), trackIndex: c.trackIndex, health: round(c.health, 1), wrecked: c.wrecked, wreckUntil: round(c.wreckUntil, 3),
+        offRoad: c.offRoad, offTrack: c.offTrack, offTime: round(c.offTime, 3), offTracks: c.offTracks,
         ghostUntil: round(c.ghostUntil, 3), boostUntil: round(c.boostUntil, 3), padBoostUntil: round(c.padBoostUntil, 3), padReadyAt: padReady(c),
         shieldUntil: round(c.shieldUntil, 3), hitAt: Number.isFinite(c.hitAt) ? round(c.hitAt, 3) : null, hitKind: c.hitKind,
         lap: c.lap, lapsDone: c.lapsDone, progress: round(c.progress, 2), bestLap: c.bestLap === null ? null : round(c.bestLap, 3),
@@ -1030,7 +1089,7 @@ const arcade = (() => {
   return {
     vehicleProfile, vehicleRatings,
     createArcadeRace, stepArcade, predictArcadeCar, snapshotArcade, applyArcadeSnapshot, arcadeRanking, arcadeInputFromKeys, STYLES, DIFFICULTIES, STEP, COUNTDOWN, BOT_GRACE,
-    BONUSES, MAX_BONUSES, MAX_HEALTH, NITRO_TOP, WRECK_TIME, GHOST_TIME, PICKUP_RESPAWN, SHOCK_RADIUS,
+    BONUSES, MAX_BONUSES, MAX_HEALTH, NITRO_TOP, WRECK_TIME, GHOST_TIME, SHOULDER, OFFTRACK_TIME, OFFROAD_TOP, OFFROAD_GRIP, PICKUP_RESPAWN, SHOCK_RADIUS,
     BOOST_PADS_PER_LAP, PAD_TIME, PAD_TOP, PAD_RETRIGGER, PAD_WIDTH, PAD_LENGTH,
   };
 })();

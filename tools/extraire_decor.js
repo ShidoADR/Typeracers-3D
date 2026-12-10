@@ -283,6 +283,76 @@ function chainer(ways) { // relie les ways du trait de côte bout à bout par le
   return chaines;
 }
 
+// ---- Barrières latérales : où le bord de la piste est un mur (consommé par track.js, trackBarriers, et arcade.js) ----
+// Chaque côté (side +1 = (-tz, tx) de la tangente, comme `lateral` d'arcade.js) est marqué point par point, par source :
+//  - vallée : le relief stocké (celui qu'on voit à l'écran : aplani près de la piste puis raccordé) descend de plus de 3 m à 30 m de l'axe (glissière) ;
+//    talus : il monte de plus de 6 m à 30 m (muret). Mesuré à 30 m et non à 25/20 m : le raccord progressif écrase le relief à 20-25 m (seuils du bon de commande
+//    sur le relief stocké : 3 % de bord seulement à Tichka, 0 % de talus) ;
+//  - bâti : un bâtiment à moins de 16 m de l'axe, du côté concerné (mur) ; tunnel : murs des deux côtés.
+// Les marques de chaque source sont fusionnées sous 30 m d'écart, les tronçons de moins de 20 m ignorés (sauf tunnel) ; mur l'emporte sur glissière.
+const BARRIERES = { distance: 30, descente: 3, montee: 6, batiment: 16, fusion: 30, minimum: 20 };
+function calculerBarrieres(piste, d) { // piste : { points: [{x, z}], tangents: [{x, z}], length } ; d : { terrain, buildings, tunnels }
+  const n = piste.points.length, pas = piste.length / (n - 1), T = d.terrain;
+  const hauteur = (x, z) => {
+    const fx = Math.max(0, Math.min(T.nx - 1.001, (x - T.origin[0]) / T.step)), fz = Math.max(0, Math.min(T.nz - 1.001, (z - T.origin[1]) / T.step));
+    const i = Math.floor(fx), j = Math.floor(fz), a = fx - i, b = fz - j, v = (k, l) => T.h[l * T.nx + k] * T.unit;
+    return (v(i, j) * (1 - a) + v(i + 1, j) * a) * (1 - b) + (v(i, j + 1) * (1 - a) + v(i + 1, j + 1) * a) * b;
+  };
+  const marques = { vallee: [new Uint8Array(n), new Uint8Array(n)], talus: [new Uint8Array(n), new Uint8Array(n)], bati: [new Uint8Array(n), new Uint8Array(n)], tunnel: [new Uint8Array(n), new Uint8Array(n)] };
+  const cote = (s) => (s > 0 ? 1 : 0);
+  // relief
+  for (let i = 0; i < n; i++) for (const s of [-1, 1]) {
+    const c = piste.points[i], t = piste.tangents[i], h = hauteur(c.x + -t.z * s * BARRIERES.distance, c.z + t.x * s * BARRIERES.distance);
+    if (h < -BARRIERES.descente) marques.vallee[cote(s)][i] = 1; else if (h > BARRIERES.montee) marques.talus[cote(s)][i] = 1;
+  }
+  // bâtiments : points de leur contour (tous les 3 m) dans une grille de 20 m
+  const grille = new Map(), cle = (a, b) => a * 100003 + b;
+  for (const b of d.buildings) for (let k = 0; k < b.p.length; k += 2) {
+    const A = [b.p[k], b.p[k + 1]], B = [b.p[(k + 2) % b.p.length], b.p[(k + 3) % b.p.length]];
+    for (const q of densifier([A, B], 3)) { const g = cle(Math.floor(q[0] / 20), Math.floor(q[1] / 20)); if (!grille.has(g)) grille.set(g, []); grille.get(g).push(q); }
+  }
+  for (let i = 0; i < n; i++) {
+    const c = piste.points[i], t = piste.tangents[i], R = BARRIERES.batiment;
+    for (let a = Math.floor((c.x - R) / 20); a <= Math.floor((c.x + R) / 20); a++) for (let b = Math.floor((c.z - R) / 20); b <= Math.floor((c.z + R) / 20); b++) for (const q of grille.get(cle(a, b)) || []) {
+      if (Math.hypot(q[0] - c.x, q[1] - c.z) < R) marques.bati[cote((q[0] - c.x) * -t.z + (q[1] - c.z) * t.x)][i] = 1;
+    }
+  }
+  for (const [a, b] of d.tunnels) for (let i = a; i <= b; i++) { marques.tunnel[0][i] = 1; marques.tunnel[1][i] = 1; }
+  // fusion (trous < 30 m) puis suppression (tronçons < 20 m, sauf tunnel)
+  const nettoie = (f, garde) => {
+    const g = Uint8Array.from(f), runs = [];
+    for (let i = 0; i < n; i++) if (g[i] && (!i || !g[i - 1])) { let j = i; while (j + 1 < n && g[j + 1]) j++; runs.push([i, j]); }
+    for (let k = 1; k < runs.length; k++) if ((runs[k][0] - runs[k - 1][1] - 1) * pas < BARRIERES.fusion) for (let i = runs[k - 1][1] + 1; i < runs[k][0]; i++) g[i] = 1;
+    if (garde) return g;
+    for (let i = 0; i < n; i++) if (g[i] && (!i || !g[i - 1])) { let j = i; while (j + 1 < n && g[j + 1]) j++; if ((j - i + 1) * pas < BARRIERES.minimum) for (let k = i; k <= j; k++) g[k] = 0; i = j; }
+    return g;
+  };
+  const liste = [];
+  for (const [s, k] of [[-1, 0], [1, 1]]) {
+    const vallee = nettoie(marques.vallee[k]), talus = nettoie(marques.talus[k]), bati = nettoie(marques.bati[k]), tunnel = nettoie(marques.tunnel[k], true);
+    let cur = null;
+    for (let i = 0; i <= n; i++) {
+      const genre = i === n ? null : (bati[i] || talus[i] || tunnel[i]) ? 'wall' : vallee[i] ? 'guardrail' : null;
+      if (cur && cur.kind !== genre) { liste.push({ side: s, i0: cur.i0, i1: i - 1, kind: cur.kind }); cur = null; }
+      if (genre && !cur) cur = { i0: i, kind: genre };
+    }
+  }
+  return liste;
+}
+
+// Mode rapide : ne recalcule que `barriers` à partir du terrain, des bâtiments et des tunnels déjà présents dans assets/maps/<id>.json.
+function traiterBarrieres(id, THREE) {
+  const fichier = path.join(ROOT, 'assets/maps', `${id}.json`), m = JSON.parse(fs.readFileSync(fichier, 'utf8'));
+  const piste = new Function('THREE', `${fs.readFileSync(path.join(ROOT, 'track.js'), 'utf8')}; return buildSprint;`)(THREE)(id);
+  const barriers = calculerBarrieres(piste, m), sortie = {};
+  for (const k of Object.keys(m)) { if (k === 'barriers') continue; sortie[k] = m[k]; if (k === 'tunnels') sortie.barriers = barriers; }
+  fs.writeFileSync(fichier, JSON.stringify(sortie));
+  const part = (s) => barriers.filter((b) => b.side === s).reduce((t, b) => t + b.i1 - b.i0 + 1, 0) / piste.points.length;
+  const rapport = { id, intervalles: barriers.length, gauche: r1(part(-1) * 100), droite: r1(part(1) * 100), murs: barriers.filter((b) => b.kind === 'wall').length, glissieres: barriers.filter((b) => b.kind === 'guardrail').length };
+  console.log(JSON.stringify(rapport));
+  return rapport;
+}
+
 // ---- Extraction d'une carte ----
 const hauteurDe = (t, type, id) => {
   const nombre = (v) => { const n = parseFloat(String(v).replace(',', '.')); return Number.isFinite(n) && n > 0 && n < 400 ? n : null; };
@@ -432,6 +502,7 @@ async function traiter(id, options, THREE) {
     trees: { isolated: plat(arbresIsoles), rows: arbresRangs.map(plat) },
     roadside: { guardrail: bords.guardrail.map(plat), wall: bords.wall.map(plat), retaining: bords.retaining.map(plat), lamps: plat(lamp) },
     tunnels,
+    barriers: calculerBarrieres(piste.buildSprint(id), { terrain: { origin: [-L, -L], step: PAS_TERRAIN, nx, nz: nx, unit: 0.1, h: hauteurs }, buildings: bat.map((b) => ({ p: plat(b.anneau) })), tunnels }),
     otherRoads,
     terrain: { origin: [-L, -L], step: PAS_TERRAIN, nx, nz: nx, unit: 0.1, seaLevel, min: r1(min), max: r1(max), h: hauteurs },
     credits: CREDITS,
@@ -447,10 +518,10 @@ async function traiter(id, options, THREE) {
 }
 
 async function main() {
-  const args = process.argv.slice(2), cible = args.find((a) => !a.startsWith('--')), options = { horsLigne: args.includes('--hors-ligne') };
-  if (!cible || (cible !== 'tout' && !route.ROUTES[cible])) { console.error(`usage : extraire_decor.js <${Object.keys(route.ROUTES).join('|')}|tout> [--hors-ligne]`); process.exit(2); }
+  const args = process.argv.slice(2), cible = args.find((a) => !a.startsWith('--')), options = { horsLigne: args.includes('--hors-ligne'), barrieres: args.includes('--barrieres') };
+  if (!cible || (cible !== 'tout' && !route.ROUTES[cible])) { console.error(`usage : extraire_decor.js <${Object.keys(route.ROUTES).join('|')}|tout> [--hors-ligne | --barrieres (ne recalcule que barriers dans le JSON existant)]`); process.exit(2); }
   const THREE = await import(pathToFileURL(path.join(ROOT, 'vendor/three/build/three.module.js')));
-  for (const id of cible === 'tout' ? Object.keys(route.ROUTES) : [cible]) await traiter(id, options, THREE);
+  for (const id of cible === 'tout' ? Object.keys(route.ROUTES) : [cible]) { if (options.barrieres) traiterBarrieres(id, THREE); else await traiter(id, options, THREE); }
 }
-module.exports = { repere, CREDITS, LIBRE, L };
+module.exports = { repere, CREDITS, LIBRE, L, calculerBarrieres };
 if (require.main === module) main().catch((error) => { console.error(error.message); process.exit(1); });

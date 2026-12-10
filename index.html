@@ -4975,7 +4975,7 @@ function receiveFrame({ serverTime, snap }) {
     return;
   }
   // l'état serveur a l'âge d'un aller-retour : on l'avance de ce délai avec la dernière entrée, puis on mesure l'écart avec la voiture prédite
-  arcade.predictArcadeCar(online.pred, ownId, online.lastInput || {}, Math.min(0.3, online.rtt));
+  arcade.predictArcadeCar(online.pred, ownId, online.lastInput || {}, Math.min(0.3, online.rtt), presentCars(snap, online.pred.time));
   const corr = online.corr;
   const ex = before ? before.x - mine.x + corr.x : 0, ez = before ? before.z - mine.z + corr.z : 0;
   online.corr = before && Math.hypot(ex, ez) <= 6 ? { x: ex, z: ez, h: angleDelta(before.heading, mine.heading) + corr.h } : { x: 0, z: 0, h: 0 };
@@ -4999,6 +4999,20 @@ function sampleCar(id, time) {
   const f = clamp((time - list[index].t) / (list[index + 1].t - list[index].t), 0, 1);
   const mix = (u, v) => u + (v - u) * f;
   return { x: mix(a.x, next.x), z: mix(a.z, next.z), heading: a.heading + angleDelta(next.heading, a.heading) * f, speed: mix(a.speed, next.speed), lateralSpeed: mix(a.lateralSpeed, next.lateralSpeed), steer: mix(a.steer, next.steer) };
+}
+
+// Les autres voitures au temps de ma voiture prédite, extrapolées depuis l'instantané `snap` : obstacles de ma prédiction (sinon elle les traverse
+// jusqu'au prochain instantané) et pose des voitures proches de moi (montrées sinon ~interpDelay + latence dans le passé, mètres en arrière au contact).
+function presentCars(snap, time) {
+  const dt = clamp(time - snap.time, 0, 0.3);
+  const present = [];
+  for (const car of snap.cars) {
+    const style = carNamed(car.id)?.style;
+    if (car.id === ownId || !style) continue;
+    const s = Math.sin(car.heading), c = Math.cos(car.heading);
+    present.push({ ...car, style, x: car.x + (car.speed * s - car.lateralSpeed * c) * dt, z: car.z + (car.speed * c + car.lateralSpeed * s) * dt });
+  }
+  return present;
 }
 
 function sendDrive() {
@@ -5027,17 +5041,22 @@ function updateOnline(dt) {
   carViews = carViews.filter((view) => race.cars.includes(view.car) || (removeCarView(view), false));
   const time = Date.now() + online.offset - interpDelay;
   const mine = online.predActive ? online.pred.cars.find((car) => car.id === ownId) : null;
-  for (const car of race.cars) {
-    if (car.id === ownId && mine) continue;
-    const state = sampleCar(car.id, time);
-    if (state) Object.assign(car, { x: state.x, z: state.z, heading: state.heading, speed: state.speed, lateralSpeed: state.lateralSpeed, steer: state.steer });
-  }
   const own = ownCar();
+  const others = own && mine ? presentCars(latest, online.pred.time) : [];
   if (own && mine) {
-    arcade.predictArcadeCar(online.pred, ownId, online.lastInput || {}, dt);
+    arcade.predictArcadeCar(online.pred, ownId, online.lastInput || {}, dt, others);
     const k = Math.exp(-10 * dt);
     online.corr.x *= k; online.corr.z *= k; online.corr.h *= k;
     Object.assign(own, { x: (mine.rx ?? mine.x) + online.corr.x, z: (mine.rz ?? mine.z) + online.corr.z, heading: (mine.rheading ?? mine.heading) + online.corr.h, speed: mine.speed, lateralSpeed: mine.lateralSpeed, steer: mine.steer });
+  }
+  for (const car of race.cars) {
+    if (car.id === ownId && mine) continue;
+    const state = sampleCar(car.id, time);
+    if (!state) continue;
+    // Près de ma voiture, l'autre est montrée au même temps qu'elle (pleinement sous 15 m, plus du tout au-delà de 30 m) : le contact se voit là où il a lieu.
+    const now = others.find((other) => other.id === car.id);
+    const near = now ?? state, w = now ? clamp((30 - Math.hypot(now.x - own.x, now.z - own.z)) / 15, 0, 1) : 0;
+    Object.assign(car, { x: state.x + (near.x - state.x) * w, z: state.z + (near.z - state.z) * w, heading: state.heading + angleDelta(near.heading, state.heading) * w, speed: state.speed, lateralSpeed: state.lateralSpeed, steer: state.steer });
   }
   sendDrive();
 }

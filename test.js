@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const crypto = require('node:crypto');
-const { server, corpus: liveCorpus, drawRaceText, looksInhuman, replayKey, rooms, courseTick, getTrack } = require('./server');
+const { server, corpus: liveCorpus, drawRaceText, looksInhuman, replayKey, rooms, courseTick, getTrack, courseBarriers } = require('./server');
 const { punctureDuration, normalizeKey, matchesKey, normalizeCustomText, customTextMin, customTextMax } = require('./typing');
 const arcade = require('./arcade');
 const { layoutFromKeyQ, keyFor, missedKeys, speedCurve, slowestWords } = require('./stats');
@@ -21,7 +21,7 @@ async function loadSimulation() {
   vm.runInContext(await (await fetch(threeUrl)).text(), context);
   vm.runInContext(fs.readFileSync(path.join(__dirname, 'typing.js'), 'utf8'), context);
   vm.runInContext(fs.readFileSync(path.join(__dirname, 'track.js'), 'utf8'), context);
-  vm.runInContext(`${scripts[0]}; track = buildTrack(); globalThis.api = { buildTrack, buildSprint, trackMaps, trackWidth, createCar, stepRace, typeCharacter, pressKey, adoptRemoteCar };`, context);
+  vm.runInContext(`${scripts[0]}; track = buildTrack(); globalThis.api = { buildTrack, buildSprint, trackMaps, trackBarriers, trackWidth, createCar, stepRace, typeCharacter, pressKey, adoptRemoteCar };`, context);
   simulation = context.api;
   return simulation;
 }
@@ -1023,6 +1023,51 @@ async function checkPredictArcadeCar() {
   assert.equal(predicted.events.length, 0, 'la prédiction ne produit aucun événement');
 }
 
+// Écart (m) entre les capsules de deux voitures (négatif : interpénétrées), par échantillonnage de leurs axes.
+function capsuleGap(a, b) {
+  const ha = arcade.STYLES[a.style].half, hb = arcade.STYLES[b.style].half;
+  const point = (car, h, f) => [car.x + Math.sin(car.heading) * h * f, car.z + Math.cos(car.heading) * h * f];
+  let min = Infinity;
+  for (let i = 0; i <= 20; i++) for (let k = 0; k <= 20; k++) {
+    const [ax, az] = point(a, ha, i / 10 - 1), [bx, bz] = point(b, hb, k / 10 - 1);
+    min = Math.min(min, Math.hypot(ax - bx, az - bz));
+  }
+  return min - ha - hb;
+}
+
+// Prédiction client en ligne : ma voiture heurte les autres, passées comme obstacles cinématiques (avancés à leur vitesse), sans dégâts ni événement.
+async function checkPredictCarContact() {
+  const { buildTrack, trackWidth } = await loadSimulation();
+  const track = buildTrack();
+  const race = arcade.createArcadeRace({ track, trackWidth, drivers: [{ id: 'me', human: true, style: 'rallye' }, { id: 'other', human: true, style: 'coupe' }], seed: 9 });
+  while (!race.started) arcade.predictArcadeCar(race, 'me', {}, 1 / 60);
+  const me = race.cars[0];
+  const ahead = (d, speed) => ({ id: 'other', style: 'coupe', x: me.x + Math.sin(me.heading) * d, z: me.z + Math.cos(me.heading) * d, heading: me.heading, speed, lateralSpeed: 0, wrecked: false, finished: false, ghostUntil: 0 });
+  // Obstacle arrêté 10 m devant : ma voiture s'y arrête et le pousse, sans jamais le traverser
+  const parked = ahead(10, 0);
+  let closest = Infinity, drop = 0;
+  for (let frame = 0; frame < 120; frame++) {
+    const speed = me.speed;
+    arcade.predictArcadeCar(race, 'me', { throttle: 1 }, 1 / 60, [parked]);
+    closest = Math.min(closest, capsuleGap(me, parked));
+    drop = Math.max(drop, speed - me.speed);
+  }
+  assert(closest > -0.05, `la voiture prédite ne traverse pas l'obstacle (écart minimal ${closest.toFixed(2)} m)`);
+  assert(parked.speed > 1 && drop > 2, `le choc repousse l'obstacle (${parked.speed.toFixed(1)} m/s) et me freine (${drop.toFixed(1)} m/s perdus d'un coup)`);
+  assert.equal(me.health, 100, 'aucun dégât prédit : le serveur en décide');
+  assert.equal(race.events.length, 0, 'aucun événement prédit');
+  // Obstacle en mouvement : il avance à sa vitesse entre deux pas
+  const rolling = ahead(30, 20);
+  const start = { x: rolling.x, z: rolling.z };
+  arcade.predictArcadeCar(race, 'me', {}, 0.1, [rolling]);
+  assert(Math.abs(Math.hypot(rolling.x - start.x, rolling.z - start.z) - 2) < 0.05, 'l’obstacle avance de 20 m/s × 0,1 s');
+  // Obstacle fantôme ou épave : ignoré
+  const ghost = { ...ahead(0.5, 0), ghostUntil: race.time + 5 };
+  const before = { x: me.x, z: me.z };
+  arcade.predictArcadeCar(race, 'me', {}, 1 / 60, [ghost]);
+  assert(Math.hypot(me.x - before.x, me.z - before.z) < 0.5, 'un fantôme ne repousse pas');
+}
+
 async function checkArcadeRenderPose() {
   const { buildTrack, trackWidth } = await loadSimulation();
   const track = buildTrack();
@@ -1290,6 +1335,125 @@ async function checkCourseOnline() {
   await pause(300);
   assert.deepEqual(await get('/rooms'), [], 'les salons vides disparaissent');
   assert(!rooms.has(ana.roomId));
+}
+
+// Contact entre deux voitures humaines en ligne : le serveur les sépare (capsules jamais interpénétrées), les repousse et émet carHit.
+async function checkCourseOnlineCarContact() {
+  const base = `http://localhost:${server.address().port}`;
+  const post = (route, body) => fetch(base + route, { method: 'POST', body: JSON.stringify(body) });
+  const scenario = async (label, place, inputs) => {
+    const ana = await openCourse(base, 'room=new&mode=course&name=Ana&model=rallye&map=desert');
+    const bao = await openCourse(base, `room=${ana.roomId}&name=Bao&model=coupe`);
+    await post('/settings', { token: ana.token, opponents: 'aucun', laps: 1 });
+    await post('/start', { token: ana.token });
+    for (let waited = 0; !ana.frames.at(-1)?.snap.started && waited < 6000; waited += 50) await pause(50);
+    const race = rooms.get(ana.roomId).course.race;
+    const [a, b] = race.cars;
+    place(a, b);
+    const from = ana.frames.length;
+    let seq = 1;
+    const beat = setInterval(() => {
+      post('/drive', { token: ana.token, seq, input: inputs.ana }).catch(() => {});
+      post('/drive', { token: bao.token, seq, input: inputs.bao }).catch(() => {});
+      seq++;
+    }, 100);
+    await pause(2000);
+    clearInterval(beat);
+    const frames = ana.frames.slice(from + 1);
+    const cars = (frame) => [frame.snap.cars.find((car) => car.id === ana.id), frame.snap.cars.find((car) => car.id === bao.id)];
+    const closest = Math.min(...frames.map((frame) => { const [x, y] = cars(frame); return capsuleGap({ ...x, style: 'rallye' }, { ...y, style: 'coupe' }); }));
+    const hits = frames.flatMap((frame) => frame.snap.events).filter((event) => event.type === 'carHit' && [event.a, event.b].sort().join() === [ana.id, bao.id].sort().join());
+    assert(hits.length >= 1, `${label} : un carHit entre les deux humains (${hits.length})`);
+    assert(closest > -0.05, `${label} : jamais interpénétrées dans les instantanés (écart minimal ${closest.toFixed(2)} m)`);
+    assert(bao.frames.flatMap((frame) => frame.snap.events).some((event) => event.type === 'carHit'), `${label} : l'autre joueur reçoit aussi le carHit`);
+    console.log(`contact en ligne, ${label} : ${hits.length} carHit, écart minimal ${closest.toFixed(2)} m`);
+    ana.leave();
+    bao.leave();
+    await pause(200);
+    return { race, a, b };
+  };
+  const full = { throttle: 1, brake: 0, steer: 0, handbrake: false };
+  // Par l'arrière : Bao arrêté 10 m devant Ana, qui accélère ; Bao doit être poussé.
+  const rear = await scenario('par l’arrière', (a, b) => {
+    b.x = a.x + Math.sin(a.heading) * 10; b.z = a.z + Math.cos(a.heading) * 10; b.heading = a.heading;
+  }, { ana: full, bao: {} });
+  assert(rear.b.progress > 3 || rear.b.speed > 1, 'Bao, percuté à l’arrêt, est poussé');
+  // De côté : les deux roulent de front à 3 m l'une de l'autre, Ana braque vers Bao.
+  await scenario('de côté', (a, b) => {
+    b.x = a.x - Math.cos(a.heading) * 3; b.z = a.z + Math.sin(a.heading) * 3; b.heading = a.heading;
+  }, { ana: { ...full, steer: 1 }, bao: full });
+}
+
+// Le même contact vu par le code client d'index.html (receiveFrame, sampleCar, presentCars, sendDrive, updateOnline), avec 50 ms de latence
+// dans chaque sens : chez chacun des deux joueurs, les voitures affichées se touchent sans se traverser.
+async function checkOnlineClientContact() {
+  const base = `http://localhost:${server.address().port}`;
+  const latency = 50;
+  const post = (route, body) => fetch(base + route, { method: 'POST', body: JSON.stringify(body) });
+  const html = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
+  const source = (name) => new RegExp(`\\nfunction ${name}\\([^]*?\\n}\\n`).exec(html)[0];
+  const clientCode = [html.split('\n').find((line) => line.startsWith('const angleDelta =')), ...['receiveFrame', 'sampleCar', 'presentCars', 'sendDrive', 'updateOnline'].map(source)].join('\n');
+  const browser = (player, keys) => {
+    const delayed = (url, options) => pause(latency).then(() => fetch(base + url, options)).then((response) => pause(latency).then(() => response));
+    const context = vm.createContext({ arcade, performance, fetch: delayed, ownId: player.id, ownToken: player.token, driveKeys: new Set(keys) });
+    vm.runInContext(`var online = { snaps: [], pending: [], recent: [], offset: 0, recvAt: 0, rtt: 0.03, predActive: false, corr: { x: 0, z: 0, h: 0 }, seq: 0, sentJson: '', sentAt: 0, fireCount: 0, swapCount: 0, fireBack: false, lastInput: null, latest: null };
+      var race, carViews = [], interpDelay = 100;
+      const clamp = (v, low, high) => Math.max(low, Math.min(high, v)), ownCar = () => race.cars.find((car) => car.id === ownId), carNamed = (id) => race.cars.find((car) => car.id === id);
+      function removeCarView() {}
+      ${clientCode}
+      globalThis.api = { receiveFrame, updateOnline, start(make, raceId) { race = make(); Object.assign(online, { pred: make(), raceId }); }, cars: () => race.cars };`, context);
+    return { ...context.api, player, delivered: 0 };
+  };
+  const scenario = async (label, place, keys) => {
+    const ana = await openCourse(base, 'room=new&mode=course&name=Ana&model=rallye&map=desert');
+    const bao = await openCourse(base, `room=${ana.roomId}&name=Bao&model=coupe`);
+    await post('/settings', { token: ana.token, opponents: 'aucun', laps: 1 });
+    await post('/start', { token: ana.token });
+    const info = (await (await fetch(`${base}/state?room=${ana.roomId}`)).json()).race;
+    const { track, trackWidth } = await getTrack(undefined);
+    const make = () => arcade.createArcadeRace({ track, drivers: info.drivers, laps: info.laps, trackWidth: info.trackWidth || trackWidth, seed: info.seed, difficulty: info.difficulty });
+    const clients = [browser(ana, keys.ana), browser(bao, keys.bao)];
+    for (const client of clients) client.start(make, info.raceId);
+    const frame = (dt) => {
+      for (const client of clients) {
+        const { frames } = client.player;
+        while (client.delivered < frames.length && frames[client.delivered].receivedAt + latency <= performance.now()) {
+          const data = frames[client.delivered++];
+          if (data.raceId === info.raceId) client.receiveFrame(data);
+        }
+        client.updateOnline(dt);
+      }
+    };
+    for (let waited = 0; !ana.frames.at(-1)?.snap.started && waited < 6000; waited += 16) { frame(0.016); await pause(16); }
+    const race = rooms.get(ana.roomId).course.race;
+    place(race.cars[0], race.cars[1]);
+    const closest = [Infinity, Infinity];
+    let last = performance.now();
+    for (const end = last + 1300; performance.now() < end;) {
+      await pause(16);
+      const now = performance.now();
+      frame(Math.min(0.05, (now - last) / 1000));
+      last = now;
+      clients.forEach((client, i) => {
+        const cars = client.cars(), own = cars.find((car) => car.id === client.player.id), other = cars.find((car) => car.id !== client.player.id);
+        closest[i] = Math.min(closest[i], capsuleGap(own, other));
+      });
+    }
+    ana.leave();
+    bao.leave();
+    await pause(200);
+    console.log(`contact en ligne vu par les clients, ${label} : écart minimal affiché ${closest.map((gap) => gap.toFixed(2)).join(' / ')} m`);
+    clients.forEach((client, i) => {
+      assert(closest[i] > -0.3, `${label}, écran ${['d’Ana', 'de Bao'][i]} : les voitures ne se traversent pas (${closest[i].toFixed(2)} m)`);
+      assert(closest[i] < 0.3, `${label}, écran ${['d’Ana', 'de Bao'][i]} : le contact se voit (${closest[i].toFixed(2)} m)`);
+    });
+  };
+  await scenario('par l’arrière', (a, b) => {
+    b.x = a.x + Math.sin(a.heading) * 10; b.z = a.z + Math.cos(a.heading) * 10; b.heading = a.heading;
+  }, { ana: ['ArrowUp'], bao: [] });
+  await scenario('de côté', (a, b) => {
+    b.x = a.x - Math.cos(a.heading) * 3; b.z = a.z + Math.sin(a.heading) * 3; b.heading = a.heading;
+  }, { ana: ['ArrowUp', 'ArrowRight'], bao: ['ArrowUp'] });
 }
 
 // ---- Sprints (pistes ouvertes) ----
@@ -1582,6 +1746,207 @@ async function checkRealMapDecor() {
   assert(stats.mulholland.m.buildings.filter((b) => b.t === 'house').length >= 10 && stats.mulholland.m.landcover.some((e) => e.k === 'scrub'));
 }
 
+// ---------- Barrières latérales, accotement et hors piste ----------
+
+// Piste droite synthétique (sprint le long de +z, un point tous les 3 m) : lateral = -x. Sert aux scénarios d'accotement, sans courbe pour fausser les mesures.
+const straightTrack = () => {
+  const n = 501, points = Array.from({ length: n }, (_, i) => ({ x: 0, z: i * 3 })), tangents = points.map(() => ({ x: 0, z: 1 }));
+  return { points, tangents, length: (n - 1) * 3, closed: false };
+};
+// Voiture humaine seule sur la piste droite, course partie ; `place` la met à l'indice `index`, décalée de `lateral` (+ = côté -x), cap décalé de `angle` (+ = vers -lateral).
+function soloOnStraight(barriers, style = 'rallye') {
+  const race = arcade.createArcadeRace({ track: straightTrack(), barriers, trackWidth: 16, drivers: [{ id: 'me', human: true, style }] });
+  for (let t = 0; t < (arcade.COUNTDOWN + 0.1) * 60; t++) arcade.stepArcade(race, {}, 1 / 60);
+  const car = race.cars[0];
+  const place = (index, lateral, angle, speed) => {
+    car.x = -lateral; car.z = index * 3; car.heading = angle; car.speed = speed; car.lateralSpeed = 0; car.steer = 0;
+    car.trackIndex = index; car.prevIndex = car.ww.last = index; car.cum = car.progress = index - race.startIndex;
+  };
+  const events = [];
+  const run = (seconds, input = { throttle: 1, brake: 0, steer: 0, handbrake: false }) => {
+    for (let t = 0; t < seconds * 60; t++) { arcade.stepArcade(race, { me: input }, 1 / 60); events.push(...race.events); }
+  };
+  return { race, car, place, run, events, of: (type) => events.filter((e) => e.type === type) };
+}
+
+async function checkBarriers() {
+  const { buildSprint, buildTrack, trackBarriers } = await loadSimulation();
+  const { calculerBarrieres } = require('./tools/extraire_decor');
+  const base = `http://localhost:${server.address().port}`;
+  const lateral = (list) => list.filter((b) => b.side !== 0);
+  const share = (list, side, n) => lateral(list).filter((b) => b.side === side).reduce((t, b) => t + b.i1 - b.i0 + 1, 0) / n;
+  const valid = (list, n, label) => list.forEach((b) => {
+    assert.deepEqual(Object.keys(b), ['side', 'i0', 'i1', 'kind'], label);
+    assert([-1, 0, 1].includes(b.side) && ['wall', 'guardrail', 'end'].includes(b.kind) && Number.isInteger(b.i0) && Number.isInteger(b.i1) && b.i0 >= 0 && b.i0 <= b.i1 && b.i1 < n, `${label} : intervalle ${JSON.stringify(b)}`);
+    assert.equal(b.kind === 'end', b.side === 0, `${label} : end = side 0`);
+  });
+  // cartes de base : ville = murs des deux côtés partout, forêt et désert = aucune barrière latérale ; sprint = deux murs d'extrémité en plus
+  for (const style of baseMaps) {
+    const circuit = buildTrack(), n = circuit.points.length, list = trackBarriers(circuit, style);
+    valid(list, n, `circuit ${style}`);
+    assert.equal(list.filter((b) => b.kind === 'end').length, 0, 'un circuit n\'a pas de mur d\'extrémité');
+    assert.deepEqual([share(list, -1, n), share(list, 1, n)], style === 'ville' ? [1, 1] : [0, 0], `circuit ${style}`);
+    const { track } = await getTrack(style), sprint = trackBarriers(buildSprint(style), style), m = track.points.length;
+    valid(sprint, m, `sprint ${style}`);
+    assert.deepEqual(sprint.filter((b) => b.kind === 'end').map((b) => [b.i0, b.i1]), [[0, 0], [m - 1, m - 1]], 'murs d\'extrémité aux deux bouts');
+    assert.deepEqual([share(sprint, -1, m), share(sprint, 1, m)], style === 'ville' ? [1, 1] : [0, 0], `sprint ${style}`);
+    assert.deepEqual(courseBarriers(track, style), sprint, `${style} : serveur = client`);
+  }
+  assert.throws(() => trackBarriers(buildSprint('monaco'), 'monaco'), /barrières de monaco absentes/);
+  assert.throws(() => trackBarriers(buildTrack(), 'lune'), /inconnue/);
+  // cartes réelles : calculées par tools/extraire_decor.js, stockées dans le JSON, identiques côté serveur et côté client (fetch du décor), à jour avec le terrain
+  const parts = {};
+  for (const id of realMaps) {
+    const json = await (await fetch(`${base}/assets/maps/${id}.json`)).json(), sprint = buildSprint(id), n = sprint.points.length;
+    assert(Array.isArray(json.barriers) && json.barriers.length > 0, `${id} : champ barriers`);
+    valid(json.barriers, n, id);
+    assert(json.barriers.every((b) => b.side !== 0 && b.kind !== 'end'), `${id} : le JSON ne porte que les barrières latérales`);
+    assert(json.barriers.every((b) => (b.i1 - b.i0 + 1) * sprint.length / (n - 1) >= 19), `${id} : pas de tronçon de moins de 20 m`);
+    for (const side of [-1, 1]) json.barriers.filter((b) => b.side === side).forEach((b, k, all) => {
+      if (k) assert(all[k - 1].i1 < b.i0 && (all[k - 1].kind !== b.kind || (b.i0 - all[k - 1].i1 - 1) * 3 >= 29), `${id} : intervalles triés, sans recouvrement ni fusion manquée`);
+    });
+    const client = trackBarriers(sprint, id, json.barriers), { track } = await getTrack(id);
+    assert.deepEqual(JSON.parse(JSON.stringify(client)), courseBarriers(track, id), `${id} : barrières identiques côté serveur et côté client`);
+    assert.deepEqual(JSON.parse(JSON.stringify(calculerBarrieres(sprint, json))), json.barriers, `${id} : barriers à jour (node tools/extraire_decor.js ${id} --barrieres)`);
+    parts[id] = { json, n, left: share(json.barriers, -1, n), right: share(json.barriers, 1, n), guard: json.barriers.filter((b) => b.kind === 'guardrail').reduce((t, b) => t + b.i1 - b.i0 + 1, 0) / n / 2 };
+  }
+  // plausibilité : Monaco = tunnel muré des deux côtés + zones bâties ; Turini et Tichka = glissières côté vallée sur une part notable ; Mulholland = un mélange ; le reste est franchissable
+  const { monaco, turini, tichka, mulholland } = parts;
+  for (const [a, b] of monaco.json.tunnels) for (const side of [-1, 1]) for (let i = a; i <= b; i++) assert(monaco.json.barriers.some((w) => w.side === side && w.kind === 'wall' && w.i0 <= i && i <= w.i1), `monaco : mur dans le tunnel (${side}, ${i})`);
+  assert(monaco.json.barriers.filter((b) => b.kind === 'wall').length >= 4 && monaco.json.barriers.filter((b) => b.kind === 'guardrail').length >= 1);
+  assert(turini.guard >= 0.1 && tichka.guard >= 0.05, `glissières : turini ${turini.guard.toFixed(2)}, tichka ${tichka.guard.toFixed(2)}`);
+  assert(mulholland.json.barriers.some((b) => b.kind === 'wall') && mulholland.json.barriers.some((b) => b.kind === 'guardrail'), 'mulholland : murs et glissières');
+  for (const [id, p] of Object.entries(parts)) assert((p.left + p.right) / 2 > 0.1 && (p.left + p.right) / 2 < 0.8, `${id} : ${(100 * (p.left + p.right) / 2).toFixed(0)} % de bord avec barrière`);
+  console.log(`barrières (part de bord, gauche/droite) : ${Object.entries(parts).map(([id, p]) => `${id} ${(100 * p.left).toFixed(0)}/${(100 * p.right).toFixed(0)} %`).join(', ')}`);
+}
+
+async function checkOffRoad() {
+  const { OFFROAD_TOP, SHOULDER, OFFTRACK_TIME, WRECK_TIME, GHOST_TIME } = arcade, top = arcade.STYLES.rallye.top, count = (x) => x.length;
+  assert.deepEqual([SHOULDER, OFFTRACK_TIME, WRECK_TIME, GHOST_TIME], [6, 2.5, 3, 2]);
+  // 1. sortie lente sans barrière : accotement (ralentit), puis hors piste au bout de 2,5 s cumulées ; même traitement que l'épave, sans dégâts
+  let s = soloOnStraight([]);
+  s.place(100, 0, 0.05, 50);
+  s.run(10);
+  const on = s.of('offRoad').find((e) => e.on), offTrack = s.of('offTrack'), respawn = s.of('respawn');
+  assert(on && count(offTrack) === 1 && count(respawn) === 1, `offRoad puis un seul offTrack puis respawn : ${JSON.stringify(s.events.map((e) => e.type))}`);
+  assert(Math.abs(offTrack[0].time - on.time - OFFTRACK_TIME) < 0.05, `hors piste 2,5 s après la sortie (${(offTrack[0].time - on.time).toFixed(2)} s)`);
+  assert.equal(count(s.of('wallHit')) + count(s.of('damage')) + count(s.of('wrecked')), 0, 'ni mur, ni dégâts, ni épave');
+  assert(Math.abs(respawn[0].time - offTrack[0].time - WRECK_TIME) < 0.02, 'même pénalité que l\'épave');
+  assert(s.car.offTracks === 1 && s.car.health === 100 && !s.car.wrecked && !s.car.offTrack && !s.car.offRoad && Math.abs(s.car.lateral) < 1 && s.car.ghostUntil > s.race.time - 0.1, 'réapparue sur la piste, fantôme, santé intacte');
+  assert(Math.abs(s.car.ghostUntil - respawn[0].time - GHOST_TIME) < 0.02);
+  // ralentissement : à vitesse de pointe réduite pendant l'accotement
+  s = soloOnStraight([]);
+  s.place(100, -6.5, 0.04, 52);
+  let lowest = Infinity, onShoulder = 0, maxLateral = 0;
+  for (let t = 0; t < 4 * 60 && !s.car.wrecked; t++) { s.run(1 / 60); if (s.car.offRoad) { onShoulder += 1 / 60; if (onShoulder > 2) lowest = Math.min(lowest, s.car.speed); } maxLateral = Math.max(maxLateral, Math.abs(s.car.lateral)); }
+  assert(lowest <= top * OFFROAD_TOP * 1.15 && maxLateral < 8 + SHOULDER, `vitesse sur l'accotement ${lowest.toFixed(1)} m/s (pointe réduite ${(top * OFFROAD_TOP).toFixed(1)})`);
+  // 2. sortie franche : hors piste dès que le centre dépasse le bord + 6 m
+  s = soloOnStraight([]);
+  s.place(100, 0, 0.3, 40);
+  s.run(2);
+  assert(count(s.of('offTrack')) === 1 && s.car.wrecked && s.car.offTrack && s.car.offTracks === 1, 'hors piste au-delà de l\'accotement');
+  assert(s.of('offTrack')[0].time - s.of('offRoad').find((e) => e.on).time < 2, 'avant les 2,5 s');
+  assert(Math.abs(s.car.lateral) > 8 + SHOULDER - 0.5, 'arrêtée après le bord + 6 m');
+  // 3. retour sur la route depuis l'accotement : pas de hors piste, le compteur repart de zéro
+  s = soloOnStraight([]);
+  s.place(100, 8, 0.15, 30);
+  s.run(1.5, { throttle: 0, brake: 0, steer: 0, handbrake: false });
+  assert(s.of('offRoad').some((e) => e.on) && s.of('offRoad').some((e) => !e.on) && !s.car.offRoad && s.car.offTime === 0 && count(s.of('offTrack')) === 0, 'sortie puis retour sans pénalité');
+  // 4. barrière partielle : mur seulement là où elle couvre le côté (side -1 = lateral < 0 = x > 0), accotement ailleurs
+  const walls = [{ side: -1, i0: 150, i1: 300, kind: 'wall' }, { side: 0, i0: 0, i1: 0, kind: 'end' }];
+  s = soloOnStraight(walls);
+  s.place(200, 0, 0.2, 40); // vers +x : lateral négatif, mur
+  s.run(1.5);
+  assert(count(s.of('wallHit')) >= 1 && count(s.of('offRoad')) === 0 && Math.abs(s.car.lateral) <= 7.0001, 'contre une barrière : mur comme avant');
+  s = soloOnStraight(walls);
+  s.place(200, 0, -0.2, 40); // vers -x : lateral positif, pas de barrière de ce côté
+  s.run(1);
+  assert(count(s.of('wallHit')) === 0 && s.of('offRoad').some((e) => e.on), 'côté sans barrière : on sort');
+  s = soloOnStraight(walls);
+  s.place(330, 0, 0.2, 40); // même côté, mais après la fin de la barrière
+  s.run(1.5);
+  assert(count(s.of('wallHit')) === 0 && s.of('offRoad').some((e) => e.on), 'au-delà de la fin de la barrière : on sort');
+  // 5. murs partout (ville, ou aucune barrière transmise) : jamais hors route, comme avant
+  for (const barriers of [undefined, [-1, 1].map((side) => ({ side, i0: 0, i1: 500, kind: 'wall' }))]) {
+    s = soloOnStraight(barriers);
+    s.place(100, 0, 0.3, 40);
+    s.run(3);
+    assert(count(s.of('wallHit')) >= 1 && count(s.of('offRoad')) === 0 && count(s.of('offTrack')) === 0 && Math.abs(s.car.lateral) <= 7.0001);
+  }
+  // 6. bots : 6 voitures sur chaque carte (circuit en base, sprints en base et réels) restent sur la route (jamais hors piste) et arrivent tous
+  const jobs = [...baseMaps.map((style) => [undefined, style]), ...sprintMaps.map((map) => [map, map])];
+  let slower = 0;
+  for (const [map, style] of jobs) for (const seed of [3, 7]) {
+    const { track, trackWidth } = await getTrack(map);
+    const race = arcade.createArcadeRace({ track, barriers: courseBarriers(track, style), trackWidth, drivers: sixDrivers(), laps: 3, seed });
+    const same = arcade.createArcadeRace({ track, trackWidth, drivers: sixDrivers(), laps: 3, seed }); // murs partout (avant)
+    const finish = (r) => { for (let t = 0; t < 400 * 60 && !r.over; t++) arcade.stepArcade(r, {}, 1 / 60); return r.cars.map((c) => c.finishTime); };
+    const times = finish(race), before = finish(same);
+    assert(race.cars.every((c) => c.finished && c.offTracks === 0), `${map || 'circuit'} ${style} graine ${seed} : tous arrivent, aucun hors piste de bot`);
+    if (style === 'ville') assert.deepEqual(race.cars.map((c) => [c.x, c.z, c.speed, c.progress, c.health]), same.cars.map((c) => [c.x, c.z, c.speed, c.progress, c.health]), 'ville : murs partout = résultat d\'avant');
+    slower = Math.max(slower, Math.max(...times) - Math.max(...before));
+  }
+  assert(slower < 3, `les bots ne sont pas devenus moins bons (pire retard de la dernière arrivée : ${slower.toFixed(1)} s)`);
+}
+
+// Prédiction = course pour une voiture seule hors route ; instantané et miroir portent offRoad / offTrack.
+async function checkOffRoadPrediction() {
+  const make = () => arcade.createArcadeRace({ track: straightTrack(), barriers: [], trackWidth: 16, drivers: [{ id: 'me', human: true, style: 'coupe' }], seed: 5 });
+  const real = make(), predicted = make(), mirror = make();
+  let offRoad = 0, offTrack = 0, snap = null;
+  for (let frame = 0; frame < 60 * 40; frame++) {
+    const t = frame / 60, input = { throttle: t % 11 < 8 ? 1 : 0, brake: t % 11 >= 8 ? 1 : 0, steer: Math.sin(t * 0.35) * 0.5, handbrake: false };
+    arcade.stepArcade(real, { me: input }, 1 / 60);
+    arcade.predictArcadeCar(predicted, 'me', input, 1 / 60);
+    offRoad += real.events.filter((e) => e.type === 'offRoad' && e.id === 'me').length; offTrack += real.events.filter((e) => e.type === 'offTrack' && e.id === 'me').length;
+    const [a, b] = [real.cars[0], predicted.cars[0]];
+    for (const key of ['x', 'z', 'heading', 'speed', 'lateralSpeed', 'steer', 'health', 'trackIndex', 'offTime', 'offTracks']) assert(Math.abs(a[key] - b[key]) < 1e-9, `image ${frame} : ${key} ${a[key]} / ${b[key]}`);
+    for (const key of ['offRoad', 'offTrack', 'wrecked']) assert.equal(a[key], b[key], `image ${frame} : ${key}`);
+    if (offTrack === 1 && !snap && a.offTrack) snap = JSON.parse(JSON.stringify(arcade.snapshotArcade(real)));
+  }
+  assert(offRoad >= 2 && offTrack >= 1, `le scénario sort de la route (${offRoad} sorties, ${offTrack} hors piste)`);
+  const wire = snap.cars.find((c) => c.id === 'me');
+  assert(wire.offTrack === true && wire.wrecked === true && wire.offTracks >= 1 && typeof wire.offRoad === 'boolean' && Number.isFinite(wire.offTime), 'instantané : offRoad, offTrack, offTime, offTracks');
+  arcade.applyArcadeSnapshot(mirror, snap);
+  const m = mirror.cars.find((c) => c.id === 'me');
+  assert.deepEqual([m.offRoad, m.offTrack, m.wrecked, m.offTracks], [wire.offRoad, true, true, wire.offTracks]);
+}
+
+// En ligne : le serveur décide du hors piste, l'instantané le porte, la voiture réapparaît ; les barrières sont dans le message `race` du lobby.
+async function checkOffRoadOnline() {
+  const base = `http://localhost:${server.address().port}`;
+  const post = (route, body) => fetch(base + route, { method: 'POST', body: JSON.stringify(body) });
+  const get = async (route) => (await fetch(base + route)).json();
+  const ana = await openCourse(base, 'room=new&mode=course&name=Ana&model=rallye&map=foret');
+  assert.equal((await post('/settings', { token: ana.token, format: 'sprint', map: 'foret', opponents: 'aucun' })).status, 204);
+  assert.equal((await post('/start', { token: ana.token })).status, 204);
+  for (let waited = 0; !ana.frames.at(-1)?.snap.started && waited < 6000; waited += 50) await pause(50);
+  const room = rooms.get(ana.roomId), { track } = await getTrack('foret'), car = room.course.race.cars[0];
+  assert.deepEqual((await get(`/state?room=${ana.roomId}`)).race.barriers, courseBarriers(track, 'foret'), 'le message race porte les barrières');
+  assert.deepEqual(room.course.race.barriers, courseBarriers(track, 'foret'));
+  const i = 300, p = track.points[i], t = track.tangents[i];
+  car.x = p.x; car.z = p.z; car.heading = Math.atan2(t.x, t.z) + 0.3; car.speed = 35; car.trackIndex = i; car.prevIndex = car.ww.last = i; car.cum = car.progress = i - room.course.race.startIndex;
+  let seq = 1;
+  const beat = setInterval(() => { post('/drive', { token: ana.token, seq: seq++, input: { throttle: 1, steer: 0 } }).catch(() => {}); }, 50);
+  for (let waited = 0; ana.events('respawn').length === 0 && waited < 9000; waited += 50) await pause(50);
+  clearInterval(beat);
+  assert.equal(ana.events('offTrack').filter((e) => e.id === ana.id).length >= 1, true, 'offTrack dans les instantanés');
+  assert(ana.events('offRoad').some((e) => e.on) && ana.frames.some((f) => f.snap.cars.find((c) => c.id === ana.id)?.offTrack === true), 'offRoad puis état hors piste dans l\'instantané');
+  assert.equal(ana.events('respawn').length >= 1 && ana.events('damage').length === 0 && ana.events('wallHit').length === 0, true, 'réapparition sans dégâts ni mur');
+  assert(car.offTracks >= 1 && car.health === 100, 'compteur offTracks du serveur');
+  ana.leave();
+  await pause(300);
+  const real = await openCourse(base, 'room=new&mode=course&name=Bao&model=rallye&map=monaco');
+  assert.equal((await post('/settings', { token: real.token, format: 'sprint', map: 'monaco', opponents: 'aucun' })).status, 204);
+  assert.equal((await post('/start', { token: real.token })).status, 204);
+  await pause(300);
+  const live = (await get(`/state?room=${real.roomId}`)).race;
+  const file = JSON.parse(fs.readFileSync(path.join(__dirname, 'assets/maps/monaco.json'), 'utf8')).barriers;
+  assert.deepEqual(live.barriers.filter((b) => b.side !== 0), file, 'carte réelle : barrières du JSON dans le message race');
+  real.leave();
+  await pause(300);
+}
+
 checkPunctureRule()
   .then(checkArcade)
   .then(checkArcadeCombat)
@@ -1602,9 +1967,12 @@ checkPunctureRule()
   .then(checkCourseTrack)
   .then(checkArcadeSnapshot)
   .then(checkPredictArcadeCar)
+  .then(checkPredictCarContact)
   .then(checkArcadeRenderPose)
   .then(checkWrongWay)
   .then(checkCourseOnline)
+  .then(checkCourseOnlineCarContact)
+  .then(checkOnlineClientContact)
   .then(checkSprintTracks)
   .then(checkSprintRace)
   .then(checkSprintEnds)
@@ -1614,6 +1982,10 @@ checkPunctureRule()
   .then(checkCourseSprintOnline)
   .then(checkRealMapsOnline)
   .then(checkRealMapDecor)
+  .then(checkBarriers)
+  .then(checkOffRoad)
+  .then(checkOffRoadPrediction)
+  .then(checkOffRoadOnline)
   .then(() => {
     console.log('OK');
     process.exit(0);

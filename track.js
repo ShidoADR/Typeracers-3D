@@ -111,3 +111,23 @@ function buildSprint(map) {
   const length = points.reduce((total, point, i) => (i ? total + point.distanceTo(points[i - 1]) : 0), 0);
   return { points, tangents, length, closed: false, map };
 }
+
+// Barrières latérales d'une piste : où le bord de la route est un mur (partagé navigateur / serveur / tests, déterministe).
+// Forme : liste de { side: -1 | 1 | 0, i0, i1, kind } ; i0..i1 = indices de `track.points` (inclus) ; side = signe de `lateral` d'arcade.js
+// (+1 = côté (-tz, tx) de la tangente, la droite de la piste) ; kind = 'wall' (immeubles, murets, tunnel) | 'guardrail' (glissière côté vallée) | 'end'
+// (mur d'extrémité d'un sprint : side 0, un intervalle d'un seul indice à chaque bout ; arcade.js le joue toujours, il n'est là que pour le dessin).
+// Hors de ces intervalles le bord est franchissable (accotement puis hors piste, voir arcade.js).
+// `map` : id de carte, ou son style (foret | ville | desert) pour un circuit. Cartes de base : ville = murs des deux côtés partout, foret et desert = rien.
+// Carte réelle : `realBarriers` = le champ `barriers` de assets/maps/<id>.json (le serveur le lit sur disque ; le navigateur l'a avec le décor qu'il charge
+// déjà, ou le reçoit dans le message `race` du lobby) ; sans lui, erreur plutôt qu'un bord sans barrière en silence.
+function trackBarriers(track, map, realBarriers) {
+  const info = trackMaps.find((m) => m.id === map);
+  if (!info) throw new Error(`carte inconnue : ${map}`);
+  const n = track.points.length;
+  const ends = track.closed === false ? [{ side: 0, i0: 0, i1: 0, kind: 'end' }, { side: 0, i0: n - 1, i1: n - 1, kind: 'end' }] : [];
+  if (info.kind === 'reel') {
+    if (!Array.isArray(realBarriers)) throw new Error(`barrières de ${map} absentes (assets/maps/${map}.json : champ barriers)`);
+    return [...realBarriers.map(({ side, i0, i1, kind }) => ({ side, i0, i1, kind })), ...ends];
+  }
+  return [...(info.id === 'ville' ? [-1, 1].map((side) => ({ side, i0: 0, i1: n - 1, kind: 'wall' })) : []), ...ends];
+}
