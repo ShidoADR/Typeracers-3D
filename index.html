@@ -1020,6 +1020,7 @@ function scatter(geometry, material, spots, { size, tint, tumble, sink, castShad
   });
   mesh.castShadow = castShadow;
   decor.add(mesh);
+  return mesh;
 }
 
 const uniform = (low, high) => () => {
@@ -1048,6 +1049,11 @@ function buildRocks(count, maximumDistance, hex) {
   });
 }
 
+// Niveau de détail des cellules d'arbres : au-delà de LOD_START, on ne dessine qu'une part décroissante des instances (jusqu'à LOD_MIN à la fin de la brume), et rien au-delà de la brume.
+// L'ordre des instances est mélangé à la construction pour que le retrait soit uniforme ; rien ne change à moins de LOD_START (la brume cache déjà ce qui est loin).
+const LOD_START = 160;
+const LOD_MIN = 0.15;
+let lodCells = [];
 function scatterModels(templates, spots, { size, castShadow, cell = 60 }) {
   const cells = new Map();
   for (const spot of spots) {
@@ -1055,10 +1061,26 @@ function scatterModels(templates, spots, { size, castShadow, cell = 60 }) {
     cells.set(key, [...(cells.get(key) ?? []), spot]);
   }
   for (const [key, group] of cells) {
+    for (let i = group.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [group[i], group[j]] = [group[j], group[i]];
+    }
     const matrices = placementMatrices(group, { size });
     templates[key.split(',')[2]].traverse((node) => {
-      if (node.isMesh) scatter(node.geometry, node.material, group, { matrices, castShadow });
+      if (!node.isMesh) return;
+      const mesh = scatter(node.geometry, node.material, group, { matrices, castShadow });
+      mesh.computeBoundingSphere();
+      lodCells.push({ mesh, full: mesh.count, center: mesh.boundingSphere.center.clone(), radius: mesh.boundingSphere.radius });
     });
+  }
+}
+
+function updateScatterLod() {
+  const fogFar = scene.fog.far;
+  for (const cell of lodCells) {
+    const distance = camera.position.distanceTo(cell.center) - cell.radius;
+    cell.mesh.visible = distance < fogFar;
+    cell.mesh.count = distance <= LOD_START ? cell.full : Math.max(1, Math.ceil(cell.full * Math.max(LOD_MIN, 1 - (1 - LOD_MIN) * (distance - LOD_START) / (fogFar - LOD_START))));
   }
 }
 
@@ -1461,6 +1483,7 @@ function applyMap(name, format = 'circuit') {
     disposeDecor(decor);
   }
   spectators.length = 0;
+  lodCells = [];
   terrainScale = map.terrainScale;
   scene.fog.color.set(map.fogColor);
   scene.fog.near = map.fogNear;
@@ -3720,10 +3743,29 @@ function makeVoice(view) {
   return { out, panner, ...voiceKinds[style.kind](style, out) };
 }
 
+let carGeometries = null;
+function sharedCarGeometries() {
+  if (carGeometries) return carGeometries;
+  carGeometries = new Set();
+  const collect = (root) => root?.traverse((node) => { if (node.geometry) carGeometries.add(node.geometry); });
+  Object.values(carTemplates).forEach(collect);
+  Object.values(riderTemplates).forEach(collect);
+  collect(riderSource);
+  collect(driverSource);
+  return carGeometries;
+}
+
 function removeCarView(view) {
   scene.remove(view.mesh);
   setWreckLook(view, false);
   view.bubble?.material.dispose();
+  // Libère ce qui appartient à cette voiture : texture d'os de chaque squelette cloné (pilote, créature : une par maillage skinné) et géométries construites à la main (carrosserie
+  // procédurale, flamme, décalcomanies). Les géométries des gabarits glTF restent sur le GPU : elles sont partagées par toutes les voitures.
+  const shared = sharedCarGeometries();
+  view.mesh.traverse((node) => {
+    if (node.isSkinnedMesh) node.skeleton.dispose();
+    if (node.geometry && !shared.has(node.geometry)) node.geometry.dispose();
+  });
   // textures dessinées sur canvas (numéro de porte, étiquette de nom) : une par voiture et par course, jamais libérées sinon
   view.mesh.traverse((node) => {
     for (const material of [node.material].flat()) {
@@ -4584,6 +4626,7 @@ renderer.setAnimationLoop((stamp) => {
     for (const view of carViews) updateVehicleSound(view, dt);
   }
   updateSpectators(dt);
+  updateScatterLod();
   renderer.shadowMap.needsUpdate = true;
   composer.render();
   const showMirror = raceExists && !spectating && carStyles[focus.model]?.mirror !== false;
