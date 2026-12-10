@@ -8,6 +8,17 @@
 // finished/finishTime, wallImpact (dernier choc, m/s).
 // Étapes 2-3 : health (0-100), wrecked/wreckUntil (épave), ghostUntil (sans collision), bonuses (2 max),
 // boostUntil (nitro), padBoostUntil (plaque d'accélération), padReadyAt ({ [idPlaque]: s } prochain déclenchement), shieldUntil, hitAt/hitKind (dernier effet subi : 'fusee' | 'mine' | 'onde', pour l'animation).
+//
+// Course en ligne (le serveur fait foi) : le serveur exécute stepArcade et diffuse snapshotArcade(race, événements) à ~20 Hz ;
+// le client garde une course locale (même piste, mêmes pilotes : createArcadeRace) qu'il remet à jour par applyArcadeSnapshot
+// (course « miroir » : rendu seul, ne pas la faire avancer par stepArcade ; race.events y contient les événements de l'instantané).
+// Entrées : le serveur ne lit pas le niveau fire/swap mais un front explicite par appui (inputs[id].fireEdge / .swapEdge, un par appel).
+// Prédiction : une SECONDE course locale (copie de prédiction) reçoit chaque instantané par applyArcadeSnapshot, puis la voiture du joueur
+// y avance à chaque image par predictArcadeCar(race, id, input, dt) (physique, bords, plaques ; ni collisions, ni bonus, ni tours).
+// Recalage recommandé : afficher l'état prédit, et à chaque instantané remettre la voiture prédite vers l'état serveur avancé de la latence
+// (predictArcadeCar sur une copie de l'état serveur, avec la dernière entrée envoyée, pendant ~RTT/2 + âge de l'instantané) :
+// écart e = serveur - prédit ; si |e| > 6 m ou tête-à-queue/épave, saut direct ; sinon correction exponentielle e *= 1 - exp(-10·dt) par image
+// (position, cap ; la vitesse se recale d'un coup). Les autres voitures s'interpolent entre deux instantanés (serverTime) avec ~100 ms de retard.
 // Course : pickups (caisses), boostPads (plaques au sol {id,index,lateral,x,z,heading,width,length}), mines, projectiles. Tous les « Until/At » sont en race.time (s).
 const arcade = (() => {
   // ---- Réglages (tout se calibre ici) ----
@@ -637,8 +648,8 @@ const arcade = (() => {
   }
 
   // Plaques : le centre de la voiture, dans le repère de la plaque, doit être dans son rectangle.
-  function collectPads(race) {
-    for (const car of race.cars) {
+  function collectPads(race, cars = race.cars) {
+    for (const car of cars) {
       if (!canInteract(car)) continue;
       for (const pad of race.boostPads) {
         if (race.time < (car.padReadyAt[pad.id] || 0)) continue;
@@ -755,21 +766,30 @@ const arcade = (() => {
     for (const car of race.cars) if (car.wrecked && race.time >= car.wreckUntil) respawn(race, car);
   }
 
-  function substep(race, inputs) {
+  // Horloge de course : avance d'un pas, déclenche le départ.
+  function tickClock(race) {
     race.clock += STEP;
     if (!race.started && race.clock >= COUNTDOWN) { race.started = true; emit(race, { type: 'go' }); }
     race.countdown = Math.max(0, COUNTDOWN - race.clock);
     race.time = race.started ? race.clock - COUNTDOWN : 0;
+  }
+
+  // Entrée appliquée à une voiture pour ce pas (partagée par la course et la prédiction).
+  function carInput(race, car, inputs) {
+    if (!race.started) return idle();
+    // épave : freine à fond, sans jamais passer en marche arrière (le frein seul reculerait à REVERSE_MAX)
+    if (car.wrecked) return { throttle: car.speed < 0 ? 1 : 0, brake: car.speed > 0 ? 1 : 0, steer: 0, handbrake: false };
+    if (car.finished) return { throttle: 0, brake: car.speed > 1 ? 1 : 0, steer: 0, handbrake: false };
+    return car.bot ? botInput(race, car) : (inputs && inputs[car.id]) || idle();
+  }
+
+  function substep(race, inputs) {
+    tickClock(race);
     respawnDue(race);
     for (const car of race.cars) {
       car.wallCooldown = Math.max(0, car.wallCooldown - STEP);
       car.carCooldown = Math.max(0, car.carCooldown - STEP);
-      let input;
-      if (!race.started) input = idle();
-      // épave : freine à fond, sans jamais passer en marche arrière (le frein seul reculerait à REVERSE_MAX)
-      else if (car.wrecked) input = { throttle: car.speed < 0 ? 1 : 0, brake: car.speed > 0 ? 1 : 0, steer: 0, handbrake: false };
-      else if (car.finished) input = { throttle: 0, brake: car.speed > 1 ? 1 : 0, steer: 0, handbrake: false };
-      else input = car.bot ? botInput(race, car) : (inputs && inputs[car.id]) || idle();
+      const input = carInput(race, car, inputs);
       car.lastInput = input;
       integrate(race, car, input);
       // Actions de bonus : front montant détecté dans stepArcade pour les humains, impulsion unique pour les bots.
@@ -795,6 +815,7 @@ const arcade = (() => {
 
   // inputs : { [idVoiture]: {throttle, brake, steer, handbrake, fire?, fireBack?, swap?} } pour les humains (les bots se pilotent seuls).
   // fire / swap : front montant géré ici (maintenir ne tire qu'une fois). fireBack est lu au moment du front de fire.
+  // fireEdge / swapEdge (booleens) : front injecté explicitement pour cet appel, sans passer par le niveau (serveur : un par appui compté).
   // race.events est vidé puis rempli : { type: 'go' | 'wallHit' | 'lap' | 'finish' | 'over'
   //   | 'carHit' {a,b,intensity} | 'damage' {id,amount,source,by} | 'wrecked' {id} | 'respawn' {id}
   //   | 'pickup' {id,bonus,crate} | 'bonusUsed' {id,bonus,back} | 'projectileHit' {id,owner,kind,projectile,x,z,blocked}
@@ -804,12 +825,82 @@ const arcade = (() => {
     if (race.over) return race;
     for (const car of race.cars) {
       const inp = (!car.bot && inputs && inputs[car.id]) || {};
-      if (inp.fire && !car.fireHeld) { car.pending.fire = true; car.pending.back = !!inp.fireBack; }
-      if (inp.swap && !car.swapHeld) car.pending.swap = true;
+      if ((inp.fire && !car.fireHeld) || inp.fireEdge) { car.pending.fire = true; car.pending.back = !!inp.fireBack; }
+      if ((inp.swap && !car.swapHeld) || inp.swapEdge) car.pending.swap = true;
       car.fireHeld = !!inp.fire; car.swapHeld = !!inp.swap;
     }
     race.acc += clamp(dt, 0, MAX_FRAME);
     while (race.acc >= STEP && !race.over) { race.acc -= STEP; substep(race, inputs); }
+    return race;
+  }
+
+  // ---- Prédiction client : UNE voiture, sans collisions, bonus ni tours ----
+  // Mêmes pas fixes, même horloge, même physique et mêmes plaques que stepArcade (trajectoire identique pour une voiture seule sans bonus).
+  // Fait avancer race.clock / race.time de dt : à n'employer que sur la course de prédiction. Les événements émis (bords, plaques) sont jetés.
+  function predictArcadeCar(race, id, input, dt) {
+    const car = race.cars.find((c) => c.id === id);
+    if (!car || race.over) return car;
+    const kept = race.events;
+    race.events = [];
+    race.acc += clamp(dt, 0, MAX_FRAME);
+    while (race.acc >= STEP) {
+      race.acc -= STEP;
+      tickClock(race);
+      if (car.wrecked && race.time >= car.wreckUntil) respawn(race, car);
+      car.wallCooldown = Math.max(0, car.wallCooldown - STEP);
+      car.lastInput = carInput(race, car, { [id]: input });
+      integrate(race, car, car.lastInput);
+      if (race.started) collectPads(race, [car]);
+    }
+    race.events = kept;
+    return car;
+  }
+
+  // ---- Instantanés (serveur -> client) ----
+  const round = (v, digits) => { const k = 10 ** digits; return Math.round(v * k) / k; };
+
+  // Etat sérialisable compact (JSON) de la course : temps en ms, positions au cm. `events` : ceux à joindre (défaut : race.events du dernier appel).
+  function snapshotArcade(race, events = race.events) {
+    const padReady = (car) => Object.fromEntries(Object.entries(car.padReadyAt).filter(([, t]) => t > race.time).map(([k, t]) => [k, round(t, 3)]));
+    return {
+      time: round(race.time, 3), countdown: round(race.countdown, 3), started: race.started, over: race.over,
+      humanFinishAt: race.humanFinishAt === null ? null : round(race.humanFinishAt, 3),
+      cars: race.cars.map((c) => ({
+        id: c.id, x: round(c.x, 2), z: round(c.z, 2), heading: round(c.heading, 3), speed: round(c.speed, 2), lateralSpeed: round(c.lateralSpeed, 2),
+        steer: round(c.steer, 3), trackIndex: c.trackIndex, health: round(c.health, 1), wrecked: c.wrecked, wreckUntil: round(c.wreckUntil, 3),
+        ghostUntil: round(c.ghostUntil, 3), boostUntil: round(c.boostUntil, 3), padBoostUntil: round(c.padBoostUntil, 3), padReadyAt: padReady(c),
+        shieldUntil: round(c.shieldUntil, 3), hitAt: Number.isFinite(c.hitAt) ? round(c.hitAt, 3) : null, hitKind: c.hitKind,
+        lap: c.lap, lapsDone: c.lapsDone, progress: round(c.progress, 2), bestLap: c.bestLap === null ? null : round(c.bestLap, 3),
+        lapTimes: c.lapTimes.map((t) => round(t, 3)), finished: c.finished, finishTime: round(c.finishTime, 3), bonuses: [...c.bonuses],
+      })),
+      pickups: race.pickups.map((k) => (k.active ? 1 : 0)),
+      mines: race.mines.map((m) => ({ id: m.id, x: round(m.x, 2), z: round(m.z, 2), owner: m.owner, armedAt: round(m.armedAt, 3), expiresAt: round(m.expiresAt, 3) })),
+      projectiles: race.projectiles.map((p) => ({ id: p.id, kind: p.kind, x: round(p.x, 2), z: round(p.z, 2), heading: round(p.heading, 3), owner: p.owner })),
+      events: events.map((e) => Object.fromEntries(Object.entries(e).map(([k, v]) => [k, typeof v === 'number' ? round(v, 3) : v]))),
+    };
+  }
+
+  // Met à jour une course locale (créée avec la même piste et les mêmes pilotes) depuis un instantané ; renvoie la course.
+  // Les voitures absentes de l'instantané (joueur parti) sont retirées ; celles que la course locale ne connaît pas sont ignorées.
+  // race.events devient la liste d'événements de l'instantané. Course « miroir » : rendu seul (respawnAt des caisses, trajectoires des
+  // fusées, compteurs de front ne sont pas reconstitués).
+  function applyArcadeSnapshot(race, snap) {
+    race.time = snap.time; race.countdown = snap.countdown; race.started = snap.started; race.over = snap.over;
+    race.humanFinishAt = snap.humanFinishAt;
+    race.clock = snap.started ? snap.time + COUNTDOWN : COUNTDOWN - snap.countdown;
+    const present = new Set(snap.cars.map((c) => c.id));
+    race.cars = race.cars.filter((c) => present.has(c.id));
+    for (const { id, hitAt, ...state } of snap.cars) {
+      const car = race.cars.find((c) => c.id === id);
+      if (!car) continue;
+      Object.assign(car, state, { hitAt: hitAt === null ? -Infinity : hitAt });
+      car.cum = car.progress; car.prevIndex = car.trackIndex;
+      locate(race, car);
+    }
+    race.pickups.forEach((k, i) => { k.active = Boolean(snap.pickups[i]); });
+    race.mines = snap.mines.map((m) => ({ ...m }));
+    race.projectiles = snap.projectiles.map((p) => ({ ...p }));
+    race.events = snap.events.map((e) => ({ ...e }));
     return race;
   }
 
@@ -852,7 +943,7 @@ const arcade = (() => {
 
   return {
     vehicleProfile, vehicleRatings,
-    createArcadeRace, stepArcade, arcadeRanking, arcadeInputFromKeys, STYLES, DIFFICULTIES, STEP, COUNTDOWN, BOT_GRACE,
+    createArcadeRace, stepArcade, predictArcadeCar, snapshotArcade, applyArcadeSnapshot, arcadeRanking, arcadeInputFromKeys, STYLES, DIFFICULTIES, STEP, COUNTDOWN, BOT_GRACE,
     BONUSES, MAX_BONUSES, MAX_HEALTH, NITRO_TOP, WRECK_TIME, GHOST_TIME, PICKUP_RESPAWN, SHOCK_RADIUS,
     BOOST_PADS_PER_LAP, PAD_TIME, PAD_TOP, PAD_RETRIGGER, PAD_WIDTH, PAD_LENGTH,
   };

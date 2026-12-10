@@ -2,7 +2,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const { server, corpus: liveCorpus, drawRaceText, looksInhuman, replayKey } = require('./server');
+const { server, corpus: liveCorpus, drawRaceText, looksInhuman, replayKey, rooms, courseTick, getTrack } = require('./server');
 const { punctureDuration, normalizeKey, matchesKey, normalizeCustomText, customTextMin, customTextMax } = require('./typing');
 const arcade = require('./arcade');
 const { layoutFromKeyQ, keyFor, missedKeys, speedCurve, slowestWords } = require('./stats');
@@ -912,6 +912,239 @@ async function checkArcadeVehicles() {
   console.log('arcade victoires (6 bots mixtes, seeds 1-12) :', JSON.stringify(wins));
 }
 
+// ---- Mode course en ligne ----
+
+// Client SSE du mode course : garde tous les messages reçus (salon et instantanés), horodatés à la réception.
+async function openCourse(base, query) {
+  const response = await fetch(`${base}/events?${query}`);
+  const client = { status: response.status, frames: [], lobby: null, leave: () => {} };
+  if (response.status !== 200) return client;
+  const reader = response.body.getReader();
+  client.leave = () => reader.cancel();
+  let welcomed;
+  const welcome = new Promise((resolve) => { welcomed = resolve; });
+  (async () => {
+    const decoder = new TextDecoder();
+    let buffer = '';
+    for (;;) {
+      const { value, done } = await reader.read().catch(() => ({ done: true }));
+      if (done) return;
+      buffer += decoder.decode(value, { stream: true });
+      for (let end; (end = buffer.indexOf('\n\n')) >= 0; buffer = buffer.slice(end + 2)) {
+        const block = buffer.slice(0, end);
+        const data = JSON.parse(/data: (.*)/.exec(block)[1]);
+        if (/^event: welcome/.test(block)) { Object.assign(client, data); welcomed(); }
+        else if (data.kind === 'frame') client.frames.push({ ...data, size: block.length, receivedAt: performance.now() });
+        else client.lobby = data;
+      }
+    }
+  })();
+  await welcome;
+  client.car = (id = client.id) => client.frames.at(-1)?.snap.cars.find((car) => car.id === id);
+  client.events = (type) => client.frames.flatMap((frame) => frame.snap.events).filter((event) => event.type === type);
+  return client;
+}
+
+async function checkCourseTrack() {
+  const { buildTrack } = await loadSimulation();
+  const expected = buildTrack();
+  const { track, trackWidth } = await getTrack();
+  assert.equal(trackWidth, 16);
+  assert.equal(track.points.length, expected.points.length);
+  let worst = 0;
+  track.points.forEach((point, i) => {
+    worst = Math.max(worst, Math.hypot(point.x - expected.points[i].x, point.z - expected.points[i].z), Math.hypot(track.tangents[i].x - expected.tangents[i].x, track.tangents[i].z - expected.tangents[i].z));
+  });
+  assert(worst < 1e-3 && Math.abs(track.length - expected.length) < 0.01, `piste du serveur = piste d'index.html (écart max ${worst})`);
+}
+
+async function checkArcadeSnapshot() {
+  const { buildTrack, trackWidth } = await loadSimulation();
+  const track = buildTrack();
+  const drivers = [{ id: 'me', human: true, style: 'rallye' }, ...['coupe', 'pickup', 'buggy', 'f1', 'moto'].map((style, i) => ({ id: `b${i}`, style }))];
+  const config = { track, trackWidth, drivers, seed: 5 };
+  const server = arcade.createArcadeRace(config), mirror = arcade.createArcadeRace(config);
+  const full = { throttle: 1, brake: 0, steer: 0, handbrake: false };
+  let checked = 0, withMines = 0, withRockets = 0;
+  for (let frame = 1; frame <= 60 * 60; frame++) {
+    arcade.stepArcade(server, { me: full }, 1 / 60);
+    if (frame % 20) continue;
+    const snap = JSON.parse(JSON.stringify(arcade.snapshotArcade(server, server.events)));
+    arcade.applyArcadeSnapshot(mirror, snap);
+    checked++;
+    withMines += server.mines.length > 0;
+    withRockets += server.projectiles.length > 0;
+    assert.equal(mirror.cars.length, server.cars.length);
+    server.cars.forEach((car, i) => {
+      const copy = mirror.cars[i];
+      for (const [key, digits] of [['x', 2], ['z', 2], ['heading', 3], ['speed', 2], ['lateralSpeed', 2], ['steer', 3], ['health', 1], ['ghostUntil', 3], ['boostUntil', 3], ['padBoostUntil', 3], ['shieldUntil', 3], ['progress', 2], ['finishTime', 3]]) {
+        assert(Math.abs(car[key] - copy[key]) <= 0.5 * 10 ** -digits + 1e-9, `${car.id}.${key} : ${car[key]} / ${copy[key]}`);
+      }
+      for (const key of ['wrecked', 'hitKind', 'lap', 'lapsDone', 'finished', 'trackIndex']) assert.equal(copy[key], car[key], `${car.id}.${key}`);
+      assert.deepEqual(copy.bonuses, car.bonuses);
+      assert.equal(copy.hitAt === -Infinity, car.hitAt === -Infinity, 'hitAt jamais touché reste -Infinity');
+      assert(Math.abs(copy.lateral - car.lateral) < 0.02, 'lateral recalculé');
+    });
+    assert.deepEqual(mirror.pickups.map((k) => k.active), server.pickups.map((k) => k.active));
+    assert.deepEqual(mirror.mines.map((m) => m.id), server.mines.map((m) => m.id));
+    assert.deepEqual(mirror.projectiles.map((p) => p.id), server.projectiles.map((p) => p.id));
+    assert.deepEqual(mirror.events.map((e) => e.type), server.events.map((e) => e.type));
+    assert.equal(mirror.started, server.started);
+    assert(Math.abs(mirror.time - server.time) < 1e-3);
+  }
+  assert(checked >= 150 && withMines > 0 && withRockets > 0, `l'aller-retour a couvert mines (${withMines}) et fusées (${withRockets})`);
+  // Un joueur parti disparaît de la course locale
+  server.cars = server.cars.filter((car) => car.id !== 'b2');
+  arcade.applyArcadeSnapshot(mirror, arcade.snapshotArcade(server, []));
+  assert(!mirror.cars.some((car) => car.id === 'b2'));
+  // Taille d'un instantané de 6 voitures (hors UUID de joueurs)
+  console.log(`course en ligne : instantané de 6 voitures ${JSON.stringify(arcade.snapshotArcade(server, [])).length} octets`);
+}
+
+async function checkPredictArcadeCar() {
+  const { buildTrack, trackWidth } = await loadSimulation();
+  const track = buildTrack();
+  const make = () => arcade.createArcadeRace({ track, trackWidth, drivers: [{ id: 'me', human: true, style: 'coupe' }], seed: 9 });
+  const real = make(), predicted = make();
+  let boosted = 0;
+  for (let frame = 0; frame < 60 * 40; frame++) {
+    const t = frame / 60;
+    const input = { throttle: t % 9 < 7 ? 1 : 0, brake: t % 9 >= 7 ? 1 : 0, steer: Math.sin(t * 0.9), handbrake: frame % 400 > 380 };
+    arcade.stepArcade(real, { me: input }, 1 / 60);
+    arcade.predictArcadeCar(predicted, 'me', input, 1 / 60);
+    boosted += predicted.cars[0].padBoostUntil > predicted.time;
+    for (const key of ['x', 'z', 'heading', 'speed', 'lateralSpeed', 'steer', 'health', 'padBoostUntil', 'trackIndex']) {
+      assert(Math.abs(real.cars[0][key] - predicted.cars[0][key]) < 1e-9, `frame ${frame} : ${key} ${real.cars[0][key]} / ${predicted.cars[0][key]}`);
+    }
+  }
+  assert(boosted > 0 && real.cars[0].wallImpact > 0, 'le scénario passe par une plaque et touche un bord');
+  assert.equal(predicted.events.length, 0, 'la prédiction ne produit aucun événement');
+}
+
+async function checkCourseOnline() {
+  const base = `http://localhost:${server.address().port}`;
+  const post = (route, body) => fetch(base + route, { method: 'POST', body: JSON.stringify(body) });
+  const get = async (route) => (await fetch(base + route)).json();
+
+  const ana = await openCourse(base, 'room=new&mode=course&name=Ana&model=buggy&map=desert');
+  const bao = await openCourse(base, `room=${ana.roomId}&name=Bao&model=moto`);
+  const frappe = await join(base, 'Frappe', 'new');
+  assert.equal(ana.mode, 'course', 'le jeton de bienvenue porte le mode');
+  assert.deepEqual((await get('/rooms')).map((room) => [room.id, room.mode, room.maxPlayers]).sort(), [[ana.roomId, 'course', 8], [frappe.roomId, 'frappe', 12]].sort(), '/rooms expose le mode de chaque salon');
+  let lobby = await get(`/state?room=${ana.roomId}`);
+  assert.deepEqual([lobby.mode, lobby.phase, lobby.map, lobby.opponents, lobby.laps], ['course', 'lobby', 'desert', 'normal', 3], 'réglages par défaut du salon course');
+  assert.deepEqual(lobby.players.map((player) => player.name), ['Ana', 'Bao']);
+
+  assert.equal((await post('/settings', { token: bao.token, opponents: 'aucun' })).status, 409, 'seul l’hôte règle');
+  assert.equal((await post('/settings', { token: ana.token, opponents: 'aucun', laps: 1, map: 'ville' })).status, 204);
+  await post('/settings', { token: ana.token, opponents: 'terrible', laps: 4 });
+  lobby = await get(`/state?room=${ana.roomId}`);
+  assert.deepEqual([lobby.opponents, lobby.laps, lobby.map], ['aucun', 1, 'ville'], 'valeurs hors liste refusées');
+  assert.equal((await post('/start', { token: bao.token })).status, 409, 'seul l’hôte lance');
+  assert.equal((await post('/drive', { token: ana.token, seq: 1, input: { throttle: 1 } })).status, 409, 'pas d’entrée avant le départ');
+  assert.equal((await post('/start', { token: ana.token })).status, 204);
+  assert.equal((await post('/start', { token: ana.token })).status, 409, 'pas de relance pendant la course');
+  assert((await get('/rooms')).find((room) => room.id === ana.roomId).racing, '/rooms signale la course en cours');
+  lobby = await get(`/state?room=${ana.roomId}`);
+  assert.deepEqual([lobby.phase, lobby.race.laps, lobby.race.drivers.length, lobby.race.drivers.map((driver) => driver.style)], ['racing', 1, 2, ['buggy', 'moto']], 'sans adversaires : seuls les humains');
+  assert(!JSON.stringify(lobby).includes(ana.token), 'le jeton n’est jamais diffusé');
+
+  // Cadence et compte à rebours
+  await pause(1500);
+  const frames = ana.frames;
+  const span = (frames.at(-1).receivedAt - frames[0].receivedAt) / 1000;
+  const rate = (frames.length - 1) / span;
+  assert(rate > 16 && rate < 24, `~20 instantanés par seconde (${rate.toFixed(1)})`);
+  assert(frames[0].snap.countdown > frames.at(-1).snap.countdown && !frames.at(-1).snap.started, 'le compte à rebours descend');
+  assert(Math.abs(frames.at(-1).serverTime - Date.now()) < 2000 && frames.at(-1).raceId === lobby.raceId);
+  console.log(`course en ligne : ${rate.toFixed(1)} instantanés/s, ${Math.round(frames.reduce((sum, frame) => sum + frame.size, 0) / frames.length)} octets chacun (2 voitures)`);
+  const startedAt = ana.frames.at(-1).serverTime;
+  assert.deepEqual([ana.car().speed, bao.car().speed], [0, 0], 'rien ne bouge avant le départ');
+  for (let waited = 0; !ana.frames.at(-1).snap.started && waited < 5000; waited += 50) await pause(50);
+  assert(ana.frames.at(-1).snap.started && ana.events('go').length === 1, 'la course démarre (événement go)');
+
+  // Entrées : validation, ordre, conduite
+  const drive = (player, seq, input) => post('/drive', { token: player.token, seq, input });
+  const full = { throttle: 1, brake: 0, steer: 0, handbrake: false };
+  for (const bad of [{ throttle: 2 }, { throttle: '1' }, { steer: -1.5 }, { brake: -0.1 }, { handbrake: 1 }, { fireCount: 1.5 }, { fireCount: -1 }, { swapCount: '2' }, [], 'x', null]) {
+    assert.equal((await drive(ana, 1, bad)).status, 409, `entrée refusée : ${JSON.stringify(bad)}`);
+  }
+  assert.equal((await post('/drive', { token: ana.token, seq: 1.5, input: full })).status, 409, 'seq entier');
+  assert.equal((await post('/drive', { token: ana.id, seq: 1, input: full })).status, 409, 'l’id ne sert pas de jeton');
+  assert.equal((await drive(ana, 10, full)).status, 204);
+  assert.equal((await drive(ana, 9, { ...full, steer: 1 })).status, 409, 'seq hors d’ordre ignoré');
+  assert.equal((await drive(ana, 10, full)).status, 409, 'seq rejoué ignoré');
+  let seq = 11;
+  const beat = setInterval(() => drive(ana, seq++, full).catch(() => {}), 250);
+  await pause(1500);
+  clearInterval(beat);
+  const origin = ana.frames.find((frame) => frame.snap.started).snap.cars[0];
+  assert(ana.car().speed > 5 && Math.hypot(ana.car().x - origin.x, ana.car().z - origin.z) > 5, `la voiture d'Ana avance (${ana.car().speed})`);
+  assert.equal(bao.car().speed, 0, 'Bao n’envoie rien : sa voiture reste');
+  const driven = rooms.get(ana.roomId).course.race.cars.find((car) => car.id === ana.id);
+  assert.equal(driven.lastInput.throttle, 1, 'tant que les messages arrivent, l’accélérateur est tenu');
+  assert(ana.frames.at(-1).acks[ana.id] >= 11, 'le serveur accuse la dernière entrée prise');
+
+  // Entrée périmée : point mort
+  await pause(2200);
+  assert.equal(driven.lastInput.throttle, 0, 'sans nouvelles depuis plus d’une seconde : point mort');
+
+  // Appuis de bonus : un front par incrément, sens de tir lu au moment de l'appui
+  const room = rooms.get(ana.roomId);
+  const anaCar = room.course.race.cars.find((car) => car.id === ana.id);
+  anaCar.bonuses.push('nitro', 'mine');
+  const before = ana.events('bonusUsed').length;
+  assert.equal((await drive(ana, seq++, { ...full, fire: true, fireCount: 1 })).status, 204);
+  assert.equal((await drive(ana, seq++, { ...full, fire: false, fireCount: 1 })).status, 204);
+  await pause(250);
+  const used = ana.events('bonusUsed').slice(before);
+  assert.deepEqual(used.map((event) => [event.id, event.bonus]), [[ana.id, 'nitro']], 'fireCount incrémenté : un bonus utilisé, une seule fois');
+  assert.deepEqual(anaCar.bonuses, ['mine']);
+  assert.equal((await drive(ana, seq++, { ...full, fireCount: 2 })).status, 204);
+  await pause(250);
+  assert.equal(ana.events('bonusUsed').length - before, 2, 'le deuxième appui tire le suivant');
+  assert(ana.car().bonuses.length === 0 && ana.events('boost').length === 1);
+  assert.equal(room.course.race.mines.length, 1, 'la mine est posée');
+  assert.equal(bao.car().bonuses.length, 0);
+  assert.deepEqual([...new Set(ana.frames.map((frame) => frame.snap.cars.length))], [2]);
+
+  // Un joueur qui part : sa voiture est retirée, l'événement `left` est diffusé, l'hôte reste
+  const baoId = bao.id;
+  bao.leave();
+  await pause(300);
+  assert(!ana.car(baoId) && ana.events('left').some((event) => event.id === baoId), 'la voiture de Bao quitte la course');
+  assert.equal(ana.frames.at(-1).snap.cars.length, 1);
+
+  // Fin de course (horloge simulée) : la dernière arrivée close la course dans les 15 s, puis relance possible
+  const race = room.course.race;
+  anaCar.finished = true; anaCar.finishTime = race.time; race.humanFinishAt = race.time;
+  let fake = Date.now() + 100;
+  for (let i = 0; i < 100 && !race.over; i++, fake += 200) courseTick(fake);
+  assert(race.over, 'la course se termine');
+  await pause(150);
+  assert(ana.frames.at(-1).snap.over && ana.events('over').length === 1, 'dernier instantané : course finie');
+  assert.equal((await get(`/state?room=${ana.roomId}`)).phase, 'over');
+  assert.equal((await post('/settings', { token: ana.token, opponents: 'facile', laps: 2 })).status, 204);
+  assert.equal((await post('/start', { token: ana.token })).status, 204, 'relance possible une fois finie');
+  lobby = await get(`/state?room=${ana.roomId}`);
+  assert.deepEqual([lobby.phase, lobby.race.laps, lobby.race.difficulty, lobby.race.drivers.length], ['racing', 2, 'facile', 6], 'bots : on complète jusqu’à 6 voitures');
+  assert(lobby.race.drivers.filter((driver) => !driver.human).every((driver) => driver.color !== undefined && driver.name) && new Set(lobby.race.drivers.map((driver) => driver.color)).size === 6);
+  await pause(400);
+  assert.equal(ana.frames.at(-1).raceId, lobby.raceId);
+  assert.equal(ana.frames.at(-1).snap.cars.length, 6);
+
+  // 9e joueur refusé, salon vide supprimé
+  const others = [];
+  for (let i = 0; i < 7; i++) others.push(await openCourse(base, `room=${ana.roomId}&name=P${i}`));
+  assert.equal((await openCourse(base, `room=${ana.roomId}&name=Trop`)).status, 503, '8 humains au plus');
+  others.forEach((other) => other.leave());
+  ana.leave();
+  frappe.leave();
+  await pause(300);
+  assert.deepEqual(await get('/rooms'), [], 'les salons vides disparaissent');
+  assert(!rooms.has(ana.roomId));
+}
+
 checkPunctureRule()
   .then(checkArcade)
   .then(checkArcadeCombat)
@@ -929,6 +1162,10 @@ checkPunctureRule()
   .then(checkNetworkRace)
   .then(checkTextTheme)
   .then(checkCustomText)
+  .then(checkCourseTrack)
+  .then(checkArcadeSnapshot)
+  .then(checkPredictArcadeCar)
+  .then(checkCourseOnline)
   .then(() => {
     console.log('OK');
     process.exit(0);

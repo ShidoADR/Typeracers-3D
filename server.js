@@ -3,9 +3,12 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const vm = require('node:vm');
+const { pathToFileURL } = require('node:url');
 const zlib = require('node:zlib');
 const { promisify } = require('node:util');
 const { typeCharacter, punctureDuration, normalizeCustomText, customTextMin, customTextMax } = require('./typing');
+const arcade = require('./arcade');
 
 const port = Number(process.env.PORT) || 7824;
 const maxPlayers = 12;
@@ -25,6 +28,19 @@ const palette = [0xff3b1f, 0x2f7bff, 0x2fd67b, 0xffd21a, 0xb04dff, 0x19d3da, 0xf
 const carModels = ['rallye', 'coupe', 'pickup', 'buggy', 'f1', 'moto', 'trottinette', 'trex'];
 const mapNames = ['foret', 'ville', 'desert'];
 const textThemes = ['tous', 'poles', 'perso'];
+
+// Mode course : le serveur exécute arcade.js (course arcade) et diffuse des instantanés ; pas de frappe.
+const maxCoursePlayers = 8;
+const courseCars = 6;                              // voitures au départ, bots compris
+const courseOpponents = ['aucun', 'facile', 'normal', 'difficile'];
+const courseLapChoices = [1, 2, 3, 5];
+const courseBotNames = ['Vega', 'Orion', 'Lynx', 'Atlas', 'Nova'];
+const courseStepMs = 1000 / 60;                    // cadence de la boucle de simulation
+const courseCatchUpMs = 250;                       // rattrapage borné : un blocage plus long ralentit la course au lieu de la téléporter
+const courseFrameMs = 50;                          // 20 instantanés par seconde
+const staleInputMs = 1000;                         // sans message plus longtemps : point mort
+const courseAbandonedMs = 15 * 60 * 1000;          // une course plus vieille se relance même si elle n'est pas finie
+const maxEdgeBurst = 4, maxEdgeQueue = 8;          // appuis (bonus) acceptés par message / en attente
 
 const botProfiles = [
   { name: 'Vega', wordsPerMinute: 55, errorRate: 0.008 },
@@ -72,7 +88,10 @@ const players = new Map();
 
 const hostId = (room) => room.members.keys().next().value;
 
+const capacityOf = (room) => (room.mode === 'course' ? maxCoursePlayers : maxPlayers);
+
 function snapshot(room) {
+  if (room.mode === 'course') return courseLobby(room);
   const { race } = room;
   return {
     now: Date.now(),
@@ -100,9 +119,10 @@ function openRooms() {
     id: room.id,
     host: room.members.get(hostId(room)).name,
     players: room.members.size,
-    maxPlayers,
-    full: room.members.size >= maxPlayers,
-    racing: Boolean(room.race) && !canStartRace(room),
+    mode: room.mode,
+    maxPlayers: capacityOf(room),
+    full: room.members.size >= capacityOf(room),
+    racing: room.mode === 'course' ? !canStartCourse(room) : Boolean(room.race) && !canStartRace(room),
   }));
 }
 
@@ -214,20 +234,171 @@ function recordKeys(player, report) {
   return true;
 }
 
-function findOrCreateRoom(requested, map, theme) {
+// ---- Mode course ----
+
+// La piste est celle du jeu : on exécute le bloc <script id="simulation"> d'index.html (buildTrack) avec le three local, sans réseau.
+// ponytail: dépend du texte d'index.html ; extraire buildTrack dans un module partagé le supprimerait (voir rapport).
+let trackPromise;
+async function loadTrack() {
+  const THREE = await import(pathToFileURL(path.join(__dirname, 'vendor/three/build/three.module.js')));
+  const html = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
+  const script = html.match(/<script id="simulation">([\s\S]*?)<\/script>/)[1];
+  const context = vm.createContext({ THREE });
+  const { points, tangents, length, trackWidth } = vm.runInContext(`${script}\n;({ ...buildTrack(), trackWidth })`, context);
+  const plain = ({ x, z }) => ({ x, z });
+  return { track: { points: points.map(plain), tangents: tangents.map(plain), length }, trackWidth };
+}
+const getTrack = () => (trackPromise ??= loadTrack().catch((error) => { trackPromise = null; throw error; }));
+
+const membersOf = (room) => [...room.members.values()];
+
+// Une course est relançable quand elle est finie, abandonnée, ou n'a pas encore eu lieu.
+function canStartCourse(room, now = Date.now()) {
+  const { course } = room;
+  return !course || course.phase === 'over' || now - course.startedAt > courseAbandonedMs;
+}
+
+function courseLobby(room) {
+  const { course } = room;
+  return {
+    mode: 'course', kind: 'lobby', serverTime: Date.now(), roomId: room.id, solo: room.solo, hostId: hostId(room),
+    map: room.map, opponents: room.opponents, laps: room.laps, maxPlayers: maxCoursePlayers,
+    players: membersOf(room).map(({ id, name, color, model }) => ({ id, name, color, model })),
+    phase: course ? course.phase : 'lobby',   // 'lobby' | 'racing' | 'over'
+    raceId: course ? course.raceId : 0,
+    // De quoi recréer la course à l'identique côté client : createArcadeRace({ track, drivers, laps, trackWidth, seed, difficulty }).
+    race: course ? { raceId: course.raceId, seed: course.seed, laps: course.race.laps, trackWidth: course.race.trackWidth, difficulty: course.difficulty, drivers: course.drivers } : null,
+  };
+}
+
+let courseCounter = 0;
+function startCourse(room, track, trackWidth, now = Date.now()) {
+  const humans = membersOf(room).map(({ id, name, color, model }) => ({ id, name, color, style: model, human: true }));
+  const freeColors = palette.filter((color) => !humans.some((human) => human.color === color));
+  const botCount = room.opponents === 'aucun' ? 0 : Math.max(0, courseCars - humans.length);
+  const bots = courseBotNames.slice(0, botCount).map((name, i) => ({ id: `bot-${name}`, name, color: freeColors[i], style: pickRandom(carModels) }));
+  const drivers = [...humans, ...bots];
+  const difficulty = room.opponents === 'aucun' ? 'normal' : room.opponents;
+  const seed = crypto.randomInt(1, 0xffffffff);
+  const race = arcade.createArcadeRace({ track, drivers, laps: room.laps, trackWidth, seed, difficulty });
+  room.course = { raceId: ++courseCounter, race, drivers, seed, difficulty, phase: 'racing', startedAt: now, lastAt: now, nextFrameAt: now, events: [] };
+  for (const player of room.members.values()) player.drive = { seq: -1, input: {}, at: 0, fireCount: 0, swapCount: 0, fireQueue: [], swapQueue: 0 };
+  broadcast(room);
+}
+
+// Entrée de conduite : champs optionnels, mais chacun, s'il est présent, dans ses bornes et de son type ; sinon tout le message est refusé.
+const driveFields = {
+  throttle: (v) => typeof v === 'number' && v >= 0 && v <= 1,
+  brake: (v) => typeof v === 'number' && v >= 0 && v <= 1,
+  steer: (v) => typeof v === 'number' && v >= -1 && v <= 1,
+  handbrake: (v) => typeof v === 'boolean',
+  fire: (v) => typeof v === 'boolean',
+  fireBack: (v) => typeof v === 'boolean',
+  swap: (v) => typeof v === 'boolean',
+  fireCount: (v) => Number.isSafeInteger(v) && v >= 0,
+  swapCount: (v) => Number.isSafeInteger(v) && v >= 0,
+};
+
+function parseDriveInput(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
+  const clean = {};
+  for (const [field, valid] of Object.entries(driveFields)) {
+    if (input[field] === undefined) continue;
+    if (!valid(input[field])) return null; // NaN et Infinity échouent aussi : ils ne sont pas représentables en JSON
+    clean[field] = input[field];
+  }
+  return clean;
+}
+
+function acceptDrive(player, { seq, input }) {
+  const { course } = player.room;
+  const drive = player.drive;
+  if (!course || course.phase !== 'racing' || !drive || !course.race.cars.some((car) => car.id === player.id)) return false;
+  if (!Number.isSafeInteger(seq) || seq <= drive.seq) return false;
+  const clean = parseDriveInput(input);
+  if (!clean) return false;
+  drive.seq = seq;
+  drive.at = Date.now();
+  drive.input = clean;
+  // Un front par appui compté, même si plusieurs appuis tiennent entre deux pas ; le sens de tir (fireBack) est celui du message qui porte l'appui.
+  const presses = (count, last) => Math.min(maxEdgeBurst, Math.max(0, (count ?? last) - last));
+  for (let i = presses(clean.fireCount, drive.fireCount); i > 0 && drive.fireQueue.length < maxEdgeQueue; i--) drive.fireQueue.push(Boolean(clean.fireBack));
+  drive.swapQueue = Math.min(maxEdgeQueue, drive.swapQueue + presses(clean.swapCount, drive.swapCount));
+  drive.fireCount = Math.max(drive.fireCount, clean.fireCount ?? 0);
+  drive.swapCount = Math.max(drive.swapCount, clean.swapCount ?? 0);
+  return true;
+}
+
+// Entrées d'un pas : niveau (point mort si périmé) + au plus un front de chaque sorte, pris dans la file des appuis.
+function courseInputs(room, now) {
+  const inputs = {};
+  for (const player of room.members.values()) {
+    const { drive } = player;
+    if (!drive) continue;
+    const live = now - drive.at <= staleInputMs ? drive.input : {};
+    const input = { throttle: live.throttle ?? 0, brake: live.brake ?? 0, steer: live.steer ?? 0, handbrake: live.handbrake ?? false };
+    if (drive.fireQueue.length) { input.fireEdge = true; input.fireBack = drive.fireQueue.shift(); }
+    if (drive.swapQueue > 0) { input.swapEdge = true; drive.swapQueue--; }
+    inputs[player.id] = input;
+  }
+  return inputs;
+}
+
+function sendCourseFrame(room, now) {
+  const { course } = room;
+  const acks = {};
+  for (const player of room.members.values()) if (player.drive && player.drive.seq >= 0) acks[player.id] = player.drive.seq;
+  const message = `data: ${JSON.stringify({ mode: 'course', kind: 'frame', raceId: course.raceId, serverTime: now, acks, snap: arcade.snapshotArcade(course.race, course.events) })}\n\n`;
+  course.events = [];
+  for (const player of room.members.values()) player.stream.write(message);
+}
+
+// Avance les courses en cours jusqu'à `now` (ms) ; appelée à 60 Hz avec l'horloge réelle, avec une horloge simulée dans les tests.
+function courseTick(now = Date.now()) {
+  for (const room of rooms.values()) {
+    const { course } = room;
+    if (!course || course.phase !== 'racing') continue;
+    let remaining = Math.min(Math.max(0, now - course.lastAt), courseCatchUpMs) / 1000;
+    course.lastAt = now;
+    while (remaining > 0 && !course.race.over) {
+      const dt = Math.min(remaining, 1 / 60);
+      remaining -= dt;
+      arcade.stepArcade(course.race, courseInputs(room, now), dt);
+      course.events.push(...course.race.events);
+    }
+    const over = course.race.over;
+    if (over) course.phase = 'over';
+    if (over || now >= course.nextFrameAt) {
+      sendCourseFrame(room, now);
+      course.nextFrameAt = Math.max(course.nextFrameAt + courseFrameMs, now - courseFrameMs);
+    }
+    if (over) broadcast(room); // la salle repasse en « over » : relance possible
+  }
+}
+
+// Un joueur qui quitte en pleine course : sa voiture est retirée de la course (pas d'épave qui encombre la piste) ; un événement `left` le signale.
+function removeCourseDriver(room, id) {
+  const { course } = room;
+  if (!course || course.phase !== 'racing') return;
+  course.race.cars = course.race.cars.filter((car) => car.id !== id);
+  course.events.push({ type: 'left', time: course.race.time, id });
+}
+
+function findOrCreateRoom(requested, map, theme, mode) {
   if (requested !== 'new' && requested !== 'solo') return rooms.get(requested);
-  const room = { id: crypto.randomBytes(3).toString('hex'), solo: requested === 'solo', members: new Map(), race: null, botsEnabled: true, punctureSeconds: 2, punctureMode: 'fixe', textTheme: themeAvailable(theme) ? theme : 'tous', customText: '', map: mapNames.includes(map) ? map : 'foret' };
+  const room = { id: crypto.randomBytes(3).toString('hex'), mode: mode === 'course' ? 'course' : 'frappe', opponents: 'normal', laps: 3, course: null, solo: requested === 'solo', members: new Map(), race: null, botsEnabled: true, punctureSeconds: 2, punctureMode: 'fixe', textTheme: themeAvailable(theme) ? theme : 'tous', customText: '', map: mapNames.includes(map) ? map : 'foret' };
   rooms.set(room.id, room);
+  if (room.mode === 'course') getTrack().catch(() => {}); // chauffe le chargement de la piste ; l'échec se dit au lancement
   return room;
 }
 
 function openEventStream(request, response, url) {
-  const room = findOrCreateRoom(url.searchParams.get('room') || 'new', url.searchParams.get('map'), url.searchParams.get('theme'));
+  const room = findOrCreateRoom(url.searchParams.get('room') || 'new', url.searchParams.get('map'), url.searchParams.get('theme'), url.searchParams.get('mode'));
   if (!room) {
     response.writeHead(404).end();
     return;
   }
-  if (room.members.size >= maxPlayers || (room.solo && room.members.size > 0)) {
+  if (room.members.size >= capacityOf(room) || (room.solo && room.members.size > 0)) {
     response.writeHead(503).end();
     return;
   }
@@ -241,16 +412,17 @@ function openEventStream(request, response, url) {
   const model = carModels.includes(requestedModel) ? requestedModel : carModels[0];
   const player = { id, token, name, color, model, stream: response, room };
   response.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
-  response.write(`event: welcome\ndata: ${JSON.stringify({ id, token, roomId: room.id })}\n\n`);
+  response.write(`event: welcome\ndata: ${JSON.stringify({ id, token, roomId: room.id, mode: room.mode })}\n\n`);
   room.members.set(id, player);
   players.set(token, player);
   request.on('close', () => {
     room.members.delete(id);
+    removeCourseDriver(room, id);
     players.delete(token);
     if (room.members.size === 0) rooms.delete(room.id);
     else broadcast(room);
   });
-  if (room.solo && canStartText(room)) startRace(room); // en solo « perso », le texte arrive par POST /settings
+  if (room.mode === 'frappe' && room.solo && canStartText(room)) startRace(room); // en solo « perso », le texte arrive par POST /settings
   else broadcast(room);
 }
 
@@ -325,11 +497,21 @@ const server = http.createServer(async (request, response) => {
     response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(snapshot(rooms.get(url.searchParams.get('room')))));
   } else if (request.method === 'POST' && url.pathname === '/start') {
     const player = players.get((await readJson(request)).token);
-    const allowed = Boolean(player) && player.id === hostId(player.room) && canStartRace(player.room) && canStartText(player.room);
-    if (allowed) startRace(player.room);
+    const room = player?.room;
+    const isCourse = room?.mode === 'course';
+    const allowed = Boolean(player) && player.id === hostId(room) && (isCourse ? canStartCourse(room) : canStartRace(room) && canStartText(room));
+    if (allowed && isCourse) {
+      try {
+        const { track, trackWidth } = await getTrack();
+        if (!room.members.has(player.id) || !canStartCourse(room)) return response.writeHead(409).end();
+        startCourse(room, track, trackWidth);
+      } catch {
+        return response.writeHead(500).end();
+      }
+    } else if (allowed) startRace(room);
     response.writeHead(allowed ? 204 : 409).end();
   } else if (request.method === 'POST' && url.pathname === '/settings') {
-    const { token, botsEnabled, punctureSeconds, punctureMode, map, textTheme, customText } = await readJson(request);
+    const { token, botsEnabled, punctureSeconds, punctureMode, map, textTheme, customText, opponents, laps } = await readJson(request);
     const player = players.get(token);
     const allowed = Boolean(player) && player.id === hostId(player.room);
     const custom = customText === undefined ? undefined : normalizeCustomText(customText);
@@ -344,11 +526,19 @@ const server = http.createServer(async (request, response) => {
       if (punctureModes.includes(punctureMode)) player.room.punctureMode = punctureMode;
       if (mapNames.includes(map)) player.room.map = map;
       if (themeAvailable(textTheme)) player.room.textTheme = textTheme;
+      if (player.room.mode === 'course') {
+        if (courseOpponents.includes(opponents)) player.room.opponents = opponents;
+        if (courseLapChoices.includes(laps)) player.room.laps = laps;
+      }
       const { room } = player;
-      if (room.solo && !room.race && canStartText(room)) startRace(room);
+      if (room.mode === 'frappe' && room.solo && !room.race && canStartText(room)) startRace(room);
       else broadcast(room);
     }
     response.writeHead(allowed ? 204 : 409).end();
+  } else if (request.method === 'POST' && url.pathname === '/drive') {
+    const message = await readJson(request);
+    const player = players.get(message.token);
+    response.writeHead(player && acceptDrive(player, message) ? 204 : 409).end();
   } else if (request.method === 'POST' && url.pathname === '/progress') {
     const report = await readJson(request);
     const player = players.get(report.token);
@@ -359,6 +549,7 @@ const server = http.createServer(async (request, response) => {
 });
 
 setInterval(tick, tickMs).unref();
+setInterval(() => courseTick(), courseStepMs).unref();
 
 if (require.main === module) {
   server.listen(port, '0.0.0.0', () => {
@@ -367,4 +558,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { server, corpus, drawRaceText, looksInhuman, replayKey };
+module.exports = { server, corpus, drawRaceText, looksInhuman, replayKey, rooms, courseTick, getTrack };
