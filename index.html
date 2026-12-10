@@ -1482,23 +1482,34 @@ const realLooks = {
     plant: (cls, slope) => (cls === 'park' ? ['palm', 0.22] : cls === 'forest' ? ['tree', 0.5] : cls === 'scrub' ? ['bush', 0.4] : cls === 'urban' ? ['palm', 0.012] : null),
   },
   turini: {
-    style: 'foret', fogColor: 0xaebfd2, fogNear: 160, fogFar: 950, envIntensity: 0.78, exposure: 0.86, sunColor: 0xeaf1ff, sunIntensity: 1.95, skyIntensity: 0.95,
-    ground: ['forrest_ground_01', 8], rock: [0.62, 0.6, 0.58], cover: { base: '#6f8a52', forest: '#2f4d2c', scrub: '#6b7a3f', grass: '#80a05a', rock: '#8b8780', park: '#6f9c4c', urban: '#8f8a80', water: '#2b6a8c' },
-    sidewalk: false, spacing: 12,
-    // OSM est maigre ici : tout sol non rocheux et pas trop raide reçoit des pins, plus de roche sur les pentes fortes
-    plant: (cls, slope, height) => (slope > 0.95 ? ['rock', 0.12] : cls === 'rock' ? ['rock', 0.05] : height > 150 ? (slope > 0.6 ? ['rock', 0.06] : ['bush', 0.03]) : cls === 'forest' ? ['tree', 0.95] : cls === 'scrub' ? ['bush', 0.3] : ['tree', 0.55]),
+    style: 'foret', fogColor: 0xb4c4d4, fogNear: 170, fogFar: 1000, envIntensity: 0.78, exposure: 0.86, sunColor: 0xeaf1ff, sunIntensity: 1.95, skyIntensity: 0.95,
+    ground: ['forrest_ground_01', 8], rock: [0.55, 0.55, 0.53], talus: [0.74, 0.74, 0.7],
+    cover: { base: '#566138', forest: '#34462a', scrub: '#66713f', grass: '#6f8446', rock: '#8d8a84', park: '#6f9c4c', urban: '#8f8a80', water: '#2b6a8c' },
+    noise: 0.34, mixColor: 0x5b4430, mixAmt: 0.5, strata: [0, 1], haze: { y: -55, color: 0xe3ebf4, opacity: 0.6 },
+    sidewalk: false, spacing: 11, far: 0.5,
+    // forêt dense de résineux avec sous-bois ; roche sur les pentes fortes et le haut
+    plant: (cls, slope, height) => (slope > 0.95 ? ['rock', 0.14] : cls === 'rock' ? ['rock', 0.06] : height > 150 ? (slope > 0.6 ? ['rock', 0.07] : ['bush', 0.04]) : Math.random() < 0.22 ? ['bush', 0.6] : cls === 'forest' ? ['tree', 0.98] : cls === 'scrub' ? ['bush', 0.3] : ['tree', 0.7]),
+    bushTones: [0x44603a, 0x3b5232],
   },
   tichka: {
-    style: 'desert', fogColor: 0xe6c190, fogNear: 220, fogFar: 1150, envIntensity: 0.9, exposure: 0.95, sunColor: 0xffd493, sunIntensity: 3.2, skyIntensity: 1,
-    ground: ['aerial_sand', 8, 0xf2b06a], rock: [0.74, 0.48, 0.32], cover: { base: '#c58f5b', forest: '#7e8a4a', scrub: '#a8885a', grass: '#b99a62', rock: '#a5623a', park: '#8c9a55', urban: '#b08a66', water: '#5a8fa0' },
-    sidewalk: false, spacing: 14,
-    plant: (cls, slope) => (slope > 0.55 ? ['rock', 0.14] : cls === 'urban' ? ['rock', 0.02] : Math.random() < 0.3 ? ['rock', 0.05] : ['bush', 0.07]),
+    style: 'desert', fogColor: 0xe9d6b8, fogNear: 230, fogFar: 1300, envIntensity: 0.95, exposure: 0.95, sunColor: 0xffe2b4, sunIntensity: 3.1, skyIntensity: 1.05,
+    ground: ['aerial_sand', 8, 0xf2b06a], rock: [0.5, 0.32, 0.25], talus: null,
+    cover: { base: '#a35f3e', forest: '#6f7b44', scrub: '#9b6a44', grass: '#a8845a', rock: '#8f4f34', park: '#7c8a4c', urban: '#a05c3c', water: '#5a8fa0' },
+    noise: 0.36, mixColor: 0x6b3a28, mixAmt: 0.45, strata: [0.34, 0.9], adobe: true,
+    sidewalk: false, spacing: 12,
+    // schiste rouge : éboulis et blocs sur les pentes, rares touffes vertes
+    plant: (cls, slope) => (slope > 0.5 ? (Math.random() < 0.55 ? ['pebble', 0.7] : ['rock', 0.2]) : slope > 0.28 ? ['pebble', 0.3] : Math.random() < 0.3 ? ['bush', 0.12] : ['pebble', 0.05]),
+    bushTones: [0x6f7b3e, 0x8a7448],
   },
   mulholland: {
-    style: 'ville', fogColor: 0xeccb9c, fogNear: 220, fogFar: 1150, envIntensity: 0.8, exposure: 0.9, sunColor: 0xffc27d, sunIntensity: 2.5, skyIntensity: 0.9,
-    ground: ['aerial_sand', 8, 0xd6c29a], rock: [0.72, 0.58, 0.42], cover: { base: '#9a8f62', forest: '#4f6a3a', scrub: '#8a8650', grass: '#9aa35c', rock: '#a08a68', park: '#6f9c4c', urban: '#a29a88', water: '#2b7aa5' },
-    sidewalk: false, spacing: 11, pools: 0x4fc3ee, small: true,
-    plant: (cls, slope) => (cls === 'scrub' ? ['bush', 0.55] : cls === 'forest' ? ['tree', 0.55] : cls === 'park' ? ['tree', 0.2] : cls === 'urban' ? ['palm', 0.03] : slope > 0.8 ? ['rock', 0.06] : ['bush', 0.22]),
+    style: 'ville', fogColor: 0xe8cf9f, fogNear: 260, fogFar: 1300, envIntensity: 0.8, exposure: 0.9, sunColor: 0xffc88a, sunIntensity: 2.4, skyIntensity: 0.95,
+    ground: ['aerial_sand', 8, 0xd6c29a], rock: [0.6, 0.52, 0.4], talus: null,
+    cover: { base: '#7b7450', forest: '#4b5e3a', scrub: '#68704a', grass: '#8a8456', rock: '#85755f', park: '#667f45', urban: '#8d8672', water: '#2b7aa5' },
+    noise: 0.3, mixColor: 0x4e4a30, mixAmt: 0.35, strata: [0, 1], haze: { y: -30, color: 0xf0d8aa, opacity: 0.3 },
+    sidewalk: false, spacing: 9, pools: 0x4fc3ee, small: true,
+    // chaparral : broussailles denses partout hors bâti, chênes et pins épars, quelques palmiers
+    plant: (cls, slope) => (cls === 'urban' ? (Math.random() < 0.15 ? ['palm', 0.25] : ['bush', 0.55]) : cls === 'forest' ? (Math.random() < 0.5 ? ['tree', 0.6] : ['bush', 0.85]) : cls === 'park' ? (Math.random() < 0.4 ? ['tree', 0.4] : ['bush', 0.7]) : slope > 0.85 ? ['rock', 0.08] : Math.random() < 0.07 ? ['tree', 0.7] : ['bush', 0.85]),
+    bushTones: [0x6f7a55, 0x5d6a3f, 0x7d7a50],
   },
 };
 
@@ -1591,7 +1602,7 @@ function paintCover(data, look) {
   return { colorCanvas, classAt };
 }
 
-function buildRealTerrain(data, look, classCanvas) {
+function buildRealTerrain(data, look, classCanvas, near) {
   const extent = data.emprise;
   const axis = [];
   for (const edge of [-3200, -2400, -1800, -1450, -1300]) axis.push(edge);
@@ -1608,7 +1619,7 @@ function buildRealTerrain(data, look, classCanvas) {
       uvs.set([(axis[i] + extent) / (extent * 2), 1 - (axis[j] + extent) / (extent * 2)], k * 2);
     }
   }
-  const rock = new THREE.Color(...look.rock), tint = new THREE.Color();
+  const rock = new THREE.Color(...look.rock), tint = new THREE.Color(), talus = look.talus ? new THREE.Color(...look.talus) : null;
   for (let j = 0; j < n; j++) {
     for (let i = 0; i < n; i++) {
       const i0 = Math.max(0, i - 1), i1 = Math.min(n - 1, i + 1), j0 = Math.max(0, j - 1), j1 = Math.min(n - 1, j + 1);
@@ -1617,6 +1628,11 @@ function buildRealTerrain(data, look, classCanvas) {
       const slope = Math.hypot(sx, sz);
       const f = Math.min(1, Math.max(0, (slope - 0.5) / 0.55)) * 0.85;
       tint.setRGB(1, 1, 1).lerp(rock, f);
+      if (talus) {
+        // talus rocheux clair le long des déblais (versant qui monte près de la route)
+        const d = near(axis[i], axis[j]);
+        if (d < 26) tint.lerp(talus, Math.min(1, Math.max(0, (slope - 0.3) / 0.4)) * (1 - d / 26) * 0.95);
+      }
       tint.toArray(colors, (j * n + i) * 3);
     }
   }
@@ -1639,7 +1655,35 @@ function buildRealTerrain(data, look, classCanvas) {
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = renderer.capabilities.getMaxAnisotropy();
   // pas de carte de normales : sur les versants quasi verticaux l'uv (projection x,z) dégénère et la base tangente donne NaN, que le bloom étale sur tout l'écran
-  const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ map: texture, vertexColors: true, roughness: 0.95 }));
+  const material = new THREE.MeshStandardMaterial({ map: texture, vertexColors: true, roughness: 0.95 });
+  const uniforms = {
+    uStrata: { value: new THREE.Vector2(look.strata?.[0] || 0, look.strata?.[1] || 1) }, uNoise: { value: look.noise ?? 0.25 },
+    uMix: { value: new THREE.Color(look.mixColor ?? 0) }, uMixAmt: { value: look.mixAmt ?? 0 },
+  };
+  // texture procédurale du sol : grain à deux échelles, plaques de couleur (aiguilles, terre), strates de roche sur les pentes (hauteur monde)
+  material.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, uniforms);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWp;\nvarying vec3 vWn;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWp = position;\nvWn = normal;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+varying vec3 vWp; varying vec3 vWn;
+uniform vec2 uStrata; uniform float uNoise; uniform vec3 uMix; uniform float uMixAmt;
+float h21(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float vn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(h21(i), h21(i + vec2(1.0, 0.0)), f.x), mix(h21(i + vec2(0.0, 1.0)), h21(i + vec2(1.0, 1.0)), f.x), f.y); }`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+{
+  float slope = 1.0 - clamp(vWn.y, 0.0, 1.0);
+  float n1 = vn(vWp.xz * 0.4), n2 = vn(vWp.xz * 1.9), n3 = vn(vWp.xz * 0.045);
+  float grain = n1 * 0.6 + n2 * 0.4 - 0.5;
+  diffuseColor.rgb *= 1.0 + grain * uNoise * 2.0;
+  diffuseColor.rgb = mix(diffuseColor.rgb, uMix, uMixAmt * smoothstep(0.45, 0.8, n3 * 0.5 + n1 * 0.5));
+  float band = sin(vWp.y * uStrata.y + n3 * 7.0 + n1 * 1.5) * 0.5 + 0.5;
+  diffuseColor.rgb *= 1.0 - uStrata.x * smoothstep(0.16, 0.5, slope) * (band - 0.35) * 1.4;
+}`);
+  };
+  const mesh = new THREE.Mesh(geometry, material);
   mesh.receiveShadow = true;
   decor.add(mesh);
 }
@@ -1661,21 +1705,43 @@ const addCullable = (mesh) => {
   decor.add(mesh);
 };
 
-let facadeMaterialCache = null;
-function facadeMaterial() {
+function facadeMaterial(kind = 'city') {
   const texture = new THREE.CanvasTexture(drawOnCanvas(128, 128, (context) => {
     context.fillStyle = '#ffffff';
     context.fillRect(0, 0, 128, 128);
-    context.fillStyle = '#2f3c52';
-    context.fillRect(24, 40, 80, 68);
-    context.fillStyle = '#8fb0d2';
-    context.fillRect(28, 44, 72, 28);
-    context.fillStyle = '#5d7595';
-    context.fillRect(28, 76, 72, 28);
-    context.fillStyle = '#e9edf2';
-    context.fillRect(62, 40, 4, 68);
-    context.fillStyle = 'rgba(0,0,0,.12)';
-    context.fillRect(0, 118, 128, 10);
+    if (kind === 'villa') {
+      // villa : crépi crème, une grande baie vitrée par niveau
+      context.fillStyle = '#3b4c66';
+      context.fillRect(10, 46, 108, 52);
+      context.fillStyle = '#9ab6d2';
+      context.fillRect(14, 50, 100, 20);
+      context.fillStyle = '#e9ecef';
+      context.fillRect(41, 46, 3, 52);
+      context.fillRect(84, 46, 3, 52);
+      context.fillStyle = 'rgba(0,0,0,.14)';
+      context.fillRect(8, 98, 112, 5);
+    } else if (kind === 'adobe') {
+      // pisé : mur plein, petite ouverture sombre, grain
+      context.fillStyle = '#2d2420';
+      context.fillRect(54, 58, 22, 32);
+      context.fillStyle = '#d9c3a6';
+      context.fillRect(51, 55, 28, 3);
+      for (let i = 0; i < 160; i++) {
+        context.fillStyle = Math.random() < 0.5 ? 'rgba(0,0,0,.08)' : 'rgba(255,255,255,.07)';
+        context.fillRect(Math.random() * 128, Math.random() * 128, 3 + Math.random() * 9, 2 + Math.random() * 5);
+      }
+    } else {
+      context.fillStyle = '#2f3c52';
+      context.fillRect(24, 40, 80, 68);
+      context.fillStyle = '#8fb0d2';
+      context.fillRect(28, 44, 72, 28);
+      context.fillStyle = '#5d7595';
+      context.fillRect(28, 76, 72, 28);
+      context.fillStyle = '#e9edf2';
+      context.fillRect(62, 40, 4, 68);
+      context.fillStyle = 'rgba(0,0,0,.12)';
+      context.fillRect(0, 118, 128, 10);
+    }
   }));
   texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
   texture.colorSpace = THREE.SRGBColorSpace;
@@ -1683,11 +1749,15 @@ function facadeMaterial() {
   return new THREE.MeshStandardMaterial({ map: texture, vertexColors: true, roughness: 0.85, metalness: 0 });
 }
 
+let gardenSpots = [];
+
 // Extrusion des empreintes : murs (uv de fenêtres selon la longueur et la hauteur), toit plat ou à quatre pans pour les maisons.
 // Fusion par cellules de 200 m : frustum culling et masquage au-delà de la brume (cullCells).
 function buildRealBuildings(data, look, near) {
-  const material = facadeMaterial();
-  const palette = data.facades.map((hex) => new THREE.Color(hex));
+  const material = facadeMaterial(look.small ? 'villa' : look.adobe ? 'adobe' : 'city');
+  const palette = (look.adobe ? ['#b5683f', '#a65a38', '#c07a4c', '#9c5636'] : data.facades).map((hex) => new THREE.Color(hex));
+  const uCell = look.small ? facadeCell * 2.2 : look.adobe ? 6 : facadeCell, vCell = look.adobe ? 4 : look.small ? 9 : floorHeight;
+  gardenSpots = [];
   const roofTones = [0xb5684a, 0xa65c40, 0x8e8478, 0xc07850].map((hex) => new THREE.Color(hex));
   const cells = new Map();
   const tmpA = new THREE.Vector3(), tmpB = new THREE.Vector3(), tmpC = new THREE.Color();
@@ -1707,7 +1777,7 @@ function buildRealBuildings(data, look, near) {
     const cell = cells.get(key);
     const ground = ring.map(([x, z]) => terrainHeight(x, z));
     const low = Math.min(...ground), high = Math.max(...ground);
-    const height = look.small ? Math.min(6.5, Math.max(3.2, building.h)) : Math.max(3, building.h);
+    const height = look.small ? Math.min(7, Math.max(3.2, building.h)) : look.adobe ? Math.min(8, Math.max(3.5, building.h)) : Math.max(3, building.h);
     const bottom = low - 1.5, top = high + height;
     const tone = palette[building.c % palette.length] || palette[0];
     const wallColor = tmpC.copy(tone).multiplyScalar(0.92 + ((Math.abs(Math.floor(cx * 7 + cz * 13)) % 9) / 9) * 0.14);
@@ -1732,15 +1802,15 @@ function buildRealBuildings(data, look, near) {
       const length = Math.hypot(x2 - x1, z2 - z1);
       if (length < 0.01) continue;
       const normal = new THREE.Vector3((z2 - z1) * flip, 0, -(x2 - x1) * flip).normalize();
-      const u1 = run / facadeCell, u2 = (run + length) / facadeCell;
-      const v1 = (bottom - low) / floorHeight, v2 = (top - low) / floorHeight;
+      const u1 = run / uCell, u2 = (run + length) / uCell;
+      const v1 = (bottom - low) / vCell, v2 = (top - low) / vCell;
       const a = [x1, bottom, z1], b = [x2, bottom, z2], c = [x2, top, z2], d = [x1, top, z1];
       pushTri(a, b, c, normal, [u1, v1], [u2, v1], [u2, v2], wallColor);
       pushTri(a, c, d, normal, [u1, v1], [u2, v2], [u1, v2], wallColor);
       run += length;
     }
-    const pitched = ring.length <= 8 && height < 9 && (building.t === 'house' || building.t === 'small' || look.small);
-    const roofColor = pitched ? roofTones[Math.abs(Math.floor(cx + cz)) % roofTones.length] : tmpC.copy(tone).multiplyScalar(0.7);
+    const pitched = !look.adobe && ring.length <= 8 && height < 9 && (building.t === 'house' || building.t === 'small' || (look.small && (Math.floor(cx * 3 + cz * 5) & 1) === 0));
+    const roofColor = pitched ? roofTones[Math.abs(Math.floor(cx + cz)) % roofTones.length] : tmpC.copy(tone).multiplyScalar(look.small ? 0.92 : 0.7);
     const roofUv = [0.5, 0.97];
     if (pitched) {
       const apex = [cx, top + 1.4 + Math.min(1.6, height * 0.2), cz];
@@ -1754,6 +1824,12 @@ function buildRealBuildings(data, look, near) {
       const triangles = THREE.ShapeUtils.triangulateShape(contour, []);
       const up = new THREE.Vector3(0, 1, 0);
       for (const [p, q, r] of triangles) pushTri([ring[p][0], top, ring[p][1]], [ring[q][0], top, ring[q][1]], [ring[r][0], top, ring[r][1]], up, roofUv, roofUv, roofUv, roofColor);
+    }
+    if (look.small && Math.random() < 0.55) {
+      // jardin : un arbre (parfois un palmier) à côté de la villa, pour qu'elle soit nichée dans la végétation
+      const angle = Math.random() * 6.28, reach = Math.sqrt(Math.abs(area) / 2 / Math.PI) + 3 + Math.random() * 5;
+      const gx = cx + Math.cos(angle) * reach, gz = cz + Math.sin(angle) * reach;
+      gardenSpots.push({ x: gx, z: gz, y: terrainHeight(gx, gz), palm: Math.random() < 0.12 });
     }
     const bucket = `${Math.floor(cx / 40)},${Math.floor(cz / 40)}`;
     if (!centers.has(bucket)) centers.set(bucket, []);
@@ -1841,7 +1917,7 @@ function lodScatter(geometry, material, spots, options) {
 function buildRealVegetation(data, look, near, classAt, buildingAt) {
   const far = trackIndexer(sceneTrack.points.filter((_, i) => i % 8 === 0), 120);
   const extent = data.emprise - 30, spacing = look.spacing;
-  const spots = { tree: [], palm: [], bush: [], rock: [] };
+  const spots = { tree: [], palm: [], bush: [], rock: [], pebble: [] };
   const seaLevel = data.terrain.seaLevel;
   const hasSea = data.water.some((entry) => entry.k === 'sea');
   for (let x = -extent; x <= extent; x += spacing) {
@@ -1858,7 +1934,7 @@ function buildRealVegetation(data, look, near, classAt, buildingAt) {
       if (hasSea && y < seaLevel + 1) continue;
       const choice = look.plant(cls, slope, y);
       if (!choice) continue;
-      const falloff = distance < 100 ? 1 : distance < 240 ? 0.6 : 0.3;
+      const falloff = distance < 100 ? 1 : distance < 240 ? Math.max(0.6, look.far ?? 0) : (look.far ?? 0.3);
       if (Math.random() > choice[1] * falloff) continue;
       if (buildingAt(px, pz)) continue;
       spots[choice[0]].push({ x: px, z: pz, y, distance: close });
@@ -1876,6 +1952,10 @@ function buildRealVegetation(data, look, near, classAt, buildingAt) {
       add(Array.from({ length: steps }, (_, s) => [x1 + ((x2 - x1) * s) / steps, z1 + ((z2 - z1) * s) / steps]));
     }
   }
+  for (const garden of gardenSpots) {
+    if (near(garden.x, garden.z) < 13 || buildingAt(garden.x, garden.z)) continue;
+    spots[garden.palm ? 'palm' : 'tree'].push({ x: garden.x, z: garden.z, y: garden.y, distance: near(garden.x, garden.z) });
+  }
   // arbres : modèles du style (près/loin), sinon un résineux simple
   const treeSize = uniform(look.small ? 0.7 : 0.9, look.small ? 1.1 : 1.45);
   const near2 = spots.tree.filter((spot) => spot.distance < 46), far2 = spots.tree.filter((spot) => !(spot.distance < 46)); // modèles détaillés seulement au bord de la route (comme le décor de base : ~700 arbres)
@@ -1888,9 +1968,20 @@ function buildRealVegetation(data, look, near, classAt, buildingAt) {
   }
   if (spots.palm.length) lodScatter(palmGeometry(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 }), spots.palm, { size: uniform(0.9, 1.4), castShadow: false, cell: 150 });
   if (spots.bush.length) {
-    const tones = { monaco: 0x5f8a45, turini: 0x4f6e3a, tichka: 0x8a7a45, mulholland: 0x7d8247 };
-    lodScatter(mergedParts([[new THREE.IcosahedronGeometry(0.8, 0), tones[data.__id] || 0x6a8a45, 0, 0.35, 0]]), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, flatShading: true }), spots.bush,
-      { size: () => [0.8 + Math.random() * 1.2, 0.5 + Math.random() * 0.8, 0.8 + Math.random() * 1.2], castShadow: false, cell: 150 });
+    // broussailles : plusieurs teintes (vert-de-gris, olive), un peu plus grosses sous le chaparral
+    const tones = look.bushTones || [0x5f8a45];
+    const groups = tones.map(() => []);
+    for (const spot of spots.bush) groups[Math.floor(Math.random() * tones.length)].push(spot);
+    const big = look.small ? 0.85 : 1;
+    groups.forEach((group, k) => {
+      if (group.length) lodScatter(mergedParts([[new THREE.IcosahedronGeometry(0.8, 1), tones[k], 0, 0.3, 0]]), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 }), group,
+        { size: () => [(0.8 + Math.random() * 1.2) * big, (0.5 + Math.random() * 0.8) * big, (0.8 + Math.random() * 1.2) * big], castShadow: false, cell: 150 });
+    });
+  }
+  if (spots.pebble.length) {
+    const tint = new THREE.Color(...look.rock).multiplyScalar(0.95).getHex();
+    lodScatter(mergedParts([[new THREE.DodecahedronGeometry(1, 0), tint, 0, 0.1, 0]]), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, flatShading: true }), spots.pebble,
+      { size: () => { const s = 0.25 + Math.random() * 0.8; return [s * 1.3, s * 0.7, s]; }, castShadow: false, cell: 150 });
   }
   if (spots.rock.length) {
     const tint = new THREE.Color(...look.rock).multiplyScalar(0.8).getHex();
@@ -1993,7 +2084,7 @@ function buildTunnel(i0, i1) {
 }
 
 // Glissières côté vallée (le terrain descend de plus de 3 m à 25 m de l'axe), murets côté montagne si le talus monte fort.
-function buildRealRoadside(data, tunnelRanges) {
+function buildRealRoadside(data, tunnelRanges, look) {
   const { points, tangents } = sceneTrack;
   const rails = [], walls = [];
   const inTunnel = (i) => tunnelRanges.some(([a, b]) => i >= a - 4 && i <= b + 4);
@@ -2021,6 +2112,26 @@ function buildRealRoadside(data, tunnelRanges) {
     mesh.castShadow = true;
     decor.add(mesh);
   };
+  if (look.talus) {
+    // blocs gris au pied des talus qui montent le long de la route
+    const boulders = [];
+    for (let i = 14; i < points.length - 14; i += 2) {
+      for (const side of [-1, 1]) {
+        const height = (offset) => terrainHeight(points[i].x - tangents[i].z * offset * side, points[i].z + tangents[i].x * offset * side);
+        if (height(22) - height(9) < 3) continue;
+        for (let k = 0; k < 2; k++) {
+          const offset = 11.5 + Math.random() * 7;
+          const x = points[i].x - tangents[i].z * offset * side, z = points[i].z + tangents[i].x * offset * side;
+          boulders.push({ x, z, y: terrainHeight(x, z), distance: 0 });
+        }
+      }
+    }
+    if (boulders.length) {
+      const tint = new THREE.Color(...look.talus).multiplyScalar(0.92).getHex();
+      lodScatter(mergedParts([[new THREE.DodecahedronGeometry(1, 0), tint, 0, 0.3, 0]]), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, flatShading: true }), boulders,
+        { size: () => { const s = 0.6 + Math.random() * 1.6; return [s * 1.3, s * 0.8, s]; }, castShadow: false, cell: 120 });
+    }
+  }
   const steel = new THREE.MeshStandardMaterial({ color: 0xb4b8bd, roughness: 0.5, metalness: 0.6 });
   place(new THREE.BoxGeometry(0.1, 0.3, 3.2), steel, rails, trackWidth / 2 + 1.4, 0.7);
   place(new THREE.BoxGeometry(0.14, 0.9, 0.14).translate(0, 0.45, 0), steel, rails.filter(([i]) => i % 2 === 0), trackWidth / 2 + 1.4, 0);
@@ -2043,11 +2154,36 @@ function buildRealLamps(data) {
   decor.add(poles, heads);
 }
 
+// Brume en contrebas : une nappe translucide sous la route, visible dans les vallées profondes.
+function buildRealHaze(look) {
+  if (!look.haze) return;
+  const texture = new THREE.CanvasTexture(drawOnCanvas(256, 256, (context) => {
+    context.fillStyle = '#9a9a9a';
+    context.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 260; i++) {
+      const x = Math.random() * 256, y = Math.random() * 256, radius = 14 + Math.random() * 40;
+      const gradient = context.createRadialGradient(x, y, 0, x, y, radius);
+      const light = Math.random() < 0.6;
+      gradient.addColorStop(0, light ? 'rgba(255,255,255,.5)' : 'rgba(40,40,40,.4)');
+      gradient.addColorStop(1, 'rgba(128,128,128,0)');
+      context.fillStyle = gradient;
+      context.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+    }
+  }));
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.repeat.set(7, 7);
+  const sheet = new THREE.Mesh(new THREE.PlaneGeometry(6400, 6400).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: look.haze.color, alphaMap: texture, transparent: true, opacity: look.haze.opacity, depthWrite: false, side: THREE.DoubleSide, fog: false }));
+  sheet.position.y = look.haze.y;
+  sheet.renderOrder = -1;
+  decor.add(sheet);
+}
+
 function buildRealScene(id, data, look) {
   data.__id = id;
   const near = trackIndexer(sceneTrack.points);
   const { colorCanvas, classAt } = paintCover(data, look);
-  buildRealTerrain(data, look, colorCanvas);
+  buildRealTerrain(data, look, colorCanvas, near);
+  buildRealHaze(look);
   buildRealWater(data, look);
   const buildingAt = buildRealBuildings(data, look, near);
   buildRealVegetation(data, look, near, classAt, buildingAt);
@@ -2055,7 +2191,7 @@ function buildRealScene(id, data, look) {
   const tunnels = data.tunnels || [];
   for (const [a, b] of tunnels) buildTunnel(a, b);
   if (look.style === 'ville' && look.sidewalk) { buildSidewalksAndMarkings(); buildStreetLamps(); }
-  else buildRealRoadside(data, tunnels);
+  else buildRealRoadside(data, tunnels, look);
   buildRealLamps(data);
 }
 
@@ -2087,7 +2223,7 @@ function disposeDecor(root) {
     if (node.userData.shared) return; // géométrie, matériaux et textures du modèle en cache : gardés sur le GPU
     node.geometry.dispose();
     for (const material of [node.material].flat()) {
-      for (const texture of [material.map, material.normalMap, material.roughnessMap, material.bumpMap]) texture?.dispose();
+      for (const texture of [material.map, material.normalMap, material.roughnessMap, material.bumpMap, material.alphaMap]) texture?.dispose();
       material.dispose();
     }
     if (node.isInstancedMesh) node.dispose();
