@@ -19,6 +19,7 @@ async function loadSimulation() {
   const context = vm.createContext({});
   vm.runInContext(await (await fetch(threeUrl)).text(), context);
   vm.runInContext(fs.readFileSync(path.join(__dirname, 'typing.js'), 'utf8'), context);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, 'track.js'), 'utf8'), context);
   vm.runInContext(`${scripts[0]}; track = buildTrack(); globalThis.api = { buildTrack, trackWidth, createCar, stepRace, typeCharacter, pressKey, adoptRemoteCar };`, context);
   simulation = context.api;
   return simulation;

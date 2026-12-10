@@ -244,8 +244,7 @@
   .modeCard span { font-size: 18px; font-weight: 500; line-height: 1.35; }
   @media (max-width: 760px) { #modeCards { grid-template-columns: 1fr; } .modeCard { min-height: 0; } }
   .modes { display: grid; grid-template-columns: 1.3fr 1fr; gap: var(--gap); }
-  :is(.modes, #roomList) button { border: 1px solid var(--line); border-radius: var(--radius); background: rgba(255, 255, 255, .08); font-weight: 700; letter-spacing: .08em; text-transform: uppercase; cursor: pointer; transition: transform .15s, background .15s; }
-  #courseStart { grid-template-columns: 1fr; }
+  .modes button, :is(#roomList, #courseRoomList) button { border: 1px solid var(--line); border-radius: var(--radius); background: rgba(255, 255, 255, .08); font-weight: 700; letter-spacing: .08em; text-transform: uppercase; cursor: pointer; transition: transform .15s, background .15s; }
   .secHead { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 700; letter-spacing: .18em; text-transform: uppercase; color: var(--muted); }
   .secHead b { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; border: 1px solid var(--line); font-size: 11px; letter-spacing: 0; color: #fff; }
   #arcadeLevel { display: flex; flex-direction: column; gap: 6px; }
@@ -276,12 +275,33 @@
   #menuPanel.mode-course #mapChoices { gap: 6px; }
   #menuPanel.mode-course .mapCard { flex-direction: row; align-items: center; justify-content: center; gap: 8px; padding: 5px 8px; font-size: 15px; letter-spacing: .04em; }
   #menuPanel.mode-course .mapCard::before { width: 26px; height: 18px; flex: none; }
-  #courseStart button { min-height: 58px; font-size: 26px; }
+  #courseRooms { display: flex; flex-direction: column; gap: 4px; }
+  #courseRoomList { display: flex; flex-direction: column; gap: 4px; max-height: 70px; min-height: 36px; overflow-y: auto; }
+  #courseRoomList .room { padding: 3px 4px 3px 12px; font-size: 16px; }
+  #courseRoomList .room em { display: inline; margin-left: 8px; font-size: 13px; }
+  #courseRoomList .room button { padding: 4px 12px; font-size: 14px; }
+  #courseRoomList .hint { font-size: 14px; }
+  #courseStart { grid-template-columns: 1fr 1fr; }
+  #courseStart button { min-height: 58px; font-size: 22px; }
+  #courseHost { grid-column: 2; grid-row: 2 / span 5; display: flex; flex-direction: column; gap: 10px; }
+  .hostBox { padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: rgba(255, 255, 255, .05); }
+  .hostBox .label { margin-bottom: 6px; }
+  .seg { display: flex; }
+  .seg button { flex: 1; padding: 8px 4px; border: 1px solid var(--line); background: rgba(255, 255, 255, .08); font-size: 16px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; cursor: pointer; }
+  .seg button + button { border-left: 0; }
+  .seg button:first-child { border-radius: var(--radius) 0 0 var(--radius); }
+  .seg button:last-child { border-radius: 0 var(--radius) var(--radius) 0; }
+  .seg button.selected { background: rgba(255, 122, 26, .3); box-shadow: inset 0 0 0 2px var(--accent); }
+  .seg button:disabled:not(.selected) { opacity: .55; cursor: default; }
+  #courseLaunch, #resultRestart { padding: 12px 16px; border: 0; border-radius: var(--radius); background: var(--accent); color: #111; font-size: 26px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; cursor: pointer; }
+  #courseLaunch:hover, #resultRestart:hover { background: #ff9648; }
+  #courseHint { text-align: center; font-size: 18px; }
+  #resultRestart { margin-top: 16px; }
   .modes button { min-height: 54px; padding: 8px 14px; font-size: 22px; }
-  :is(.modes, #roomList) button:hover:not(:disabled) { background: rgba(255, 255, 255, .2); transform: scale(1.03); }
+  .modes button:hover:not(:disabled), :is(#roomList, #courseRoomList) button:hover:not(:disabled) { background: rgba(255, 255, 255, .2); transform: scale(1.03); }
   #joinForm .modes .primary { border: 0; background: var(--accent); color: #111; }
   #joinForm .modes .primary:hover:not(:disabled) { background: #ff9648; }
-  :is(.modes, #roomList) button:disabled { opacity: .5; cursor: default; }
+  .modes button:disabled, :is(#roomList, #courseRoomList) button:disabled { opacity: .5; cursor: default; }
   #roomList { flex: 1; min-height: 64px; display: flex; flex-direction: column; gap: 6px; overflow-y: auto; }
   .room { flex: none; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 6px 6px 6px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: rgba(255, 255, 255, .06); font-size: 20px; font-weight: 700; }
   .room em { display: block; font-size: 14px; font-style: normal; font-weight: 500; letter-spacing: .06em; color: var(--muted); }
@@ -471,7 +491,8 @@
         <div class="secHead"><b>5</b>Commandes</div>
         <ul id="controlsList"></ul>
       </div>
-      <div class="modes only-course" id="courseStart"><button class="primary" value="arcade">Démarrer la course</button></div>
+      <div id="courseRooms" class="only-course"><div class="secHead">Courses en ligne ouvertes</div><div id="courseRoomList"></div></div>
+      <div class="modes only-course" id="courseStart"><button class="primary" value="arcade">Course solo</button><button value="online">Course en ligne</button></div>
       <div id="soloHint" class="hint" hidden></div>
       <div id="roomsTitle" class="label only-dactylo">Courses ouvertes</div>
       <div id="roomList" class="only-dactylo"></div>
@@ -532,6 +553,13 @@
         <ul id="lobbyPlayers"></ul>
       </div>
     </div>
+    <div id="courseHost" hidden>
+      <div class="hostBox"><div class="label">Piste</div><div class="seg" data-setting="map"><button type="button" data-value="foret">Forêt</button><button type="button" data-value="ville">Ville</button><button type="button" data-value="desert">Désert</button></div></div>
+      <div class="hostBox"><div class="label">Adversaires</div><div class="seg" data-setting="opponents"><button type="button" data-value="aucun">Aucun</button><button type="button" data-value="facile">Facile</button><button type="button" data-value="normal">Normal</button><button type="button" data-value="difficile">Difficile</button></div></div>
+      <div class="hostBox"><div class="label">Tours</div><div class="seg" data-setting="laps"><button type="button" data-value="1">1</button><button type="button" data-value="2">2</button><button type="button" data-value="3">3</button><button type="button" data-value="5">5</button></div></div>
+      <button id="courseLaunch" type="button">Lancer la course</button>
+      <div id="courseHint" class="cta"></div>
+    </div>
     <div id="lobbyFoot">
       <div id="shareBox"><div class="label">Lien à partager</div><kbd id="shareLink"></kbd><button id="copyLink" type="button">Copier</button></div>
       <button id="leaveButton" type="button">Quitter<kbd>Échap</kbd></button>
@@ -546,6 +574,7 @@
     <aside id="debrief" aria-label="Ton bilan"></aside>
   </div>
   <div id="resultHint" class="hint"><kbd>Échap</kbd> — retour au menu</div>
+  <button id="resultRestart" type="button" hidden>Relancer la course</button>
 </div>
 
 <div id="mirrorFrame" hidden></div>
@@ -588,10 +617,9 @@
 <script src="/typing.js"></script>
 <script src="/stats.js"></script>
 <script src="/arcade.js"></script>
+<script src="/track.js"></script>
 <script id="simulation">
-const trackWidth = 16;
 const sidewalkEnd = trackWidth / 2 + 4.5;
-const sampleCount = 800;
 const maxSpeed = 95;
 const startLineSetback = 3;
 
@@ -602,18 +630,6 @@ let terrainScale = 1;
 
 function terrainHeight(x, z) {
   return (Math.sin(x * 0.012) * 5 + Math.cos(z * 0.015) * 4 + Math.sin((x + z) * 0.03) * 1.5) * terrainScale;
-}
-
-function buildTrack() {
-  const controlPoints = [
-    [0, -300], [180, -320], [330, -220], [300, -60], [380, 90], [300, 260], [120, 230],
-    [40, 330], [-140, 340], [-300, 240], [-250, 80], [-360, -60], [-300, -230], [-150, -200],
-  ].map(([x, z]) => new THREE.Vector3(x, 0, z));
-  const curve = new THREE.CatmullRomCurve3(controlPoints, true, 'centripetal');
-  const points = curve.getSpacedPoints(sampleCount).slice(0, sampleCount);
-  const tangents = points.map((_, i) => points[wrapIndex(i + 1)].clone().sub(points[wrapIndex(i - 1)]).normalize());
-  const length = points.reduce((total, point, i) => total + point.distanceTo(points[wrapIndex(i + 1)]), 0);
-  return { points, tangents, length };
 }
 
 let track;
@@ -2594,6 +2610,13 @@ function updateDebrief(car) {
 }
 
 let ownId = null;
+// Course en ligne : le serveur fait foi ; `race` est la course miroir (rendu), `pred` la course de prédiction de ma voiture.
+const online = {
+  active: false, raceId: 0, phase: 'lobby', roomId: '', opponents: 'normal', laps: 3, maxPlayers: 8,
+  pred: null, latest: null, snaps: [], pending: [], recent: [], offset: 0, recvAt: 0, rtt: 0.03, predActive: false, corr: { x: 0, z: 0, h: 0 },
+  seq: 0, sentJson: '', sentAt: 0, fireCount: 0, swapCount: 0, fireBack: false, lastInput: null, names: {},
+};
+const interpDelay = 100;
 let lobbyPlayers = [];
 let hostId = null;
 let botsEnabled = true;
@@ -2829,10 +2852,11 @@ let events = null;
 const ownCar = () => race.cars.find((car) => car.id === ownId);
 let watchedId = null;
 const watchedCar = () => race.cars.find((car) => car.id === watchedId);
-const focusCar = () => ownCar() || watchedCar() || ranking(race)[0] || attractCar;
+const currentRanking = () => (race.arcade ? arcade.arcadeRanking(race) : ranking(race));
+const focusCar = () => ownCar() || watchedCar() || currentRanking()[0] || attractCar;
 
 function watchNeighbour(step) {
-  const order = ranking(race);
+  const order = currentRanking();
   const index = order.indexOf(focusCar());
   watchedId = order[(index + step + order.length) % order.length].id;
 }
@@ -3017,19 +3041,23 @@ function arcadeHud(focus) {
   element('leaderboard').classList.remove('selectable');
   drawMinimap(race.cars.map((car) => ({ ...car, isPlayer: car.id === ownId })));
 
-  element('results').hidden = !focus.finished;
+  element('results').hidden = !(race.online ? race.over : focus.finished);
   if (element('results').hidden) return;
   element('debrief').hidden = true;
-  element('resultHint').innerHTML = '<kbd>Entrée</kbd> — rejouer · <kbd>Échap</kbd> — retour au menu';
+  const host = ownId === hostId;
+  element('resultRestart').hidden = !(race.online && host);
+  element('resultHint').innerHTML = race.online
+    ? (host ? '<kbd>Entrée</kbd> — relancer · ' : 'En attente de l\'hôte · ') + '<kbd>Échap</kbd> — quitter le salon'
+    : '<kbd>Entrée</kbd> — rejouer · <kbd>Échap</kbd> — retour au menu';
   if (race.solo) return soloResults(focus);
   const place = order.indexOf(focus) + 1;
-  element('resultTitle').innerHTML = place === 1 ? '<span>VICTOIRE</span>' : `${place}<span>e</span> PLACE`;
+  element('resultTitle').innerHTML = !ownCar() ? 'COURSE TERMINÉE' : place === 1 ? '<span>VICTOIRE</span>' : `${place}<span>e</span> PLACE`;
   setHtmlIfChanged(element('resultRows'), `<tr><th></th><th>PILOTE</th><th>TEMPS</th><th>MEILLEUR TOUR</th><th>ÉPAVES</th><th>COUPS</th></tr>${order.map((car, i) => `<tr class="${car.id === ownId ? 'player' : ''}"><td>${car.finished && medals[i] ? medals[i] : i + 1}</td><td>${colorDot(car)}${escapeHtml(car.name)}</td><td>${car.finished ? formatTime(car.finishTime) : '—'}</td><td>${car.bestLap === null ? '—' : formatTime(car.bestLap)}</td><td>${race.stats[car.id].wrecks}</td><td>${race.stats[car.id].hits}</td></tr>`).join('')}`);
 }
 
 const bonusInfo = { nitro: ['🔥', 'Nitro'], bouclier: ['🛡️', 'Bouclier'], reparation: ['🔧', 'Réparation'], mine: ['💣', 'Mine'], fusee: ['🚀', 'Fusée'], onde: ['🌀', 'Onde'] };
 const carNamed = (id) => race.cars.find((car) => car.id === id);
-const tally = (id, field) => { if (id) race.stats[id][field]++; };
+const tally = (id, field) => { if (id && race.stats?.[id]) race.stats[id][field]++; };
 // Sons et effets lointains : atténués avec la distance à la caméra, muets au-delà de 90 m.
 const nearness = (x, z) => clamp(1 - Math.hypot(x - camera.position.x, z - camera.position.z) / 90, 0, 1);
 const shakeFor = (amount) => { arcadeFx.shake = Math.min(0.8, Math.max(arcadeFx.shake, amount)); };
@@ -3042,6 +3070,9 @@ function consumeArcadeEvents() {
   for (const event of race.events) {
     const subject = carNamed(event.id);
     switch (event.type) {
+      case 'left':
+        showToast(`${online.names[event.id] || 'Un pilote'} a quitté`, 'loss');
+        break;
       case 'go':
         element('keysPanel').hidden = true;
         Object.assign(arcadeBanner, { text: 'PARTEZ !', until: race.time + 1 });
@@ -3239,9 +3270,10 @@ function updateLobby() {
     const arriving = now - lobbyArrivals.get(player.id) < arrivalDuration;
     return `<li class="${arriving ? 'arriving' : ''}" style="--swatch:${cssColor(player.color)}"><b>${i + 1}</b><i></i><span>${escapeHtml(player.name)}<small>${carStyles[player.model]?.label ?? ''}</small></span>${badges}</li>`;
   });
-  for (let i = lobbyPlayers.length; i < maxPlayers; i++) rows.push(`<li class="free"><b>${i + 1}</b><span>En attente…</span></li>`);
+  const capacity = online.active ? online.maxPlayers : maxPlayers;
+  for (let i = lobbyPlayers.length; i < capacity; i++) rows.push(`<li class="free"><b>${i + 1}</b><span>En attente…</span></li>`);
   setHtmlIfChanged(element('lobbyPlayers'), rows.join(''));
-  element('rosterCount').textContent = `${lobbyPlayers.length} / ${maxPlayers}`;
+  element('rosterCount').textContent = `${lobbyPlayers.length} / ${capacity}`;
 }
 
 let sound;
@@ -3710,6 +3742,7 @@ function resetRace() {
   raceLog = { hitTimes: [], punctures: [] };
   lobbyPlayers = [];
   hostId = null;
+  Object.assign(online, { active: false, raceId: 0, phase: 'lobby', pred: null, latest: null, snaps: [], pending: [], recent: [], predActive: false, names: {} });
 }
 
 function leaveRoom(reason = '') {
@@ -3727,7 +3760,7 @@ function leaveRoom(reason = '') {
   refreshRooms();
 }
 
-function enterRoom(requestedRoom) {
+function enterRoom(requestedRoom, mode = '') {
   if (!sound) startEngineSound();
   resetRace();
   element('menu').hidden = true;
@@ -3735,18 +3768,186 @@ function enterRoom(requestedRoom) {
   element('connection').textContent = '';
   const name = element('pilotName').value.trim();
   try { localStorage.setItem('pilotName', name); } catch {}
-  events = new EventSource(`/events?room=${encodeURIComponent(requestedRoom)}&name=${encodeURIComponent(name)}&color=${skin.color}&model=${skin.model}&map=${chosenMap}${requestedRoom === 'solo' ? `&theme=${soloText.theme}` : ''}`);
+  events = new EventSource(`/events?room=${encodeURIComponent(requestedRoom)}&name=${encodeURIComponent(name)}&color=${skin.color}&model=${skin.model}&map=${chosenMap}${mode === 'course' ? '&mode=course' : ''}${requestedRoom === 'solo' ? `&theme=${soloText.theme}` : ''}`);
   events.addEventListener('welcome', (message) => {
-    ({ id: ownId, token: ownToken } = JSON.parse(message.data));
+    let welcome;
+    ({ id: ownId, token: ownToken, ...welcome } = JSON.parse(message.data));
+    if (welcome.mode === 'course') return;
     // En solo « perso », le serveur attend le texte (POST, jamais dans l'URL) avant de lancer la course.
     if (requestedRoom === 'solo' && soloText.theme === 'perso') post('/settings', { token: ownToken, textTheme: 'perso', customText: soloText.custom });
     // Salon créé par le joueur : il en est l'hôte, le salon reprend le thème du menu (perso seulement si le texte est valide).
     if (requestedRoom === 'new' && soloText.theme === 'poles') post('/settings', { token: ownToken, textTheme: 'poles' });
     if (requestedRoom === 'new' && soloText.theme === 'perso' && !menuEditor.reason) post('/settings', { token: ownToken, textTheme: 'perso', customText: soloText.custom });
   });
-  events.onmessage = (message) => applySnapshot(JSON.parse(message.data));
+  events.onmessage = (message) => {
+    const data = JSON.parse(message.data);
+    if (data.mode === 'course') applyCourse(data);
+    else applySnapshot(data);
+  };
   events.onerror = () => leaveRoom(ownId ? 'Connexion au serveur perdue.' : 'Impossible de rejoindre cette course (pleine ou fermée).');
 }
+
+// ---- Course en ligne ----
+const angleDelta = (a, b) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
+
+function applyCourse(data) {
+  if (data.kind === 'lobby') {
+    online.active = true;
+    lobbyPlayers = data.players;
+    hostId = data.hostId;
+    for (const player of data.players) online.names[player.id] = player.name;
+    Object.assign(online, { roomId: data.roomId, opponents: data.opponents, laps: data.laps, maxPlayers: data.maxPlayers, phase: data.phase, map: data.map });
+    if (data.phase !== 'racing' && !race.arcade) applyMap(data.map);
+    if (data.phase === 'racing' && data.race && data.race.raceId !== online.raceId) startOnlineRace(data);
+  } else if (data.kind === 'frame' && data.raceId === online.raceId) receiveFrame(data);
+}
+
+function startOnlineRace(data) {
+  const info = data.race;
+  for (const view of carViews) removeCarView(view);
+  clearArcadeFx();
+  applyMap(data.map);
+  const neutral = { lane: 0, distance: 0, typed: 0, punctures: 0, penalty: 0, penaltySpan: 0, streak: 0, mistake: '' };
+  const drivers = info.drivers.map((driver) => ({ ...driver, model: driver.style, ...neutral }));
+  const make = () => arcade.createArcadeRace({ track, drivers, laps: info.laps, trackWidth: info.trackWidth || trackWidth, seed: info.seed, difficulty: info.difficulty });
+  race = make();
+  Object.assign(race, { arcade: true, online: true, startAt: 1, text: '', stats: Object.fromEntries(race.cars.map((car) => [car.id, { wrecks: 0, hits: 0 }])) });
+  for (const driver of drivers) online.names[driver.id] = driver.name;
+  Object.assign(online, { pred: make(), raceId: info.raceId, phase: 'racing', latest: null, snaps: [], pending: [], recent: [], predActive: false, corr: { x: 0, z: 0, h: 0 }, seq: 0, sentJson: '', sentAt: 0, fireCount: 0, swapCount: 0, fireBack: false, lastInput: null });
+  carViews = race.cars.map(buildCarView);
+  feedback = { level: 0, place: null, placeAt: 0 };
+  Object.assign(arcadeBanner, { text: '', until: 0 });
+  startHelp();
+  if (!ownCar()) helpState.hintsOn = false;
+  watchedId = null;
+  announcedSecond = null;
+  element('confetti').innerHTML = '';
+  element('toast').className = '';
+  element('results').hidden = true;
+  cameraNeedsSnap = true;
+}
+
+function receiveFrame({ serverTime, snap }) {
+  const now = Date.now();
+  online.recent.push(serverTime - now);
+  if (online.recent.length > 40) online.recent.shift();
+  online.offset = Math.max(...online.recent);
+  online.pending.push(...snap.events);
+  online.snaps.push({ t: serverTime, cars: new Map(snap.cars.map((car) => [car.id, car])) });
+  if (online.snaps.length > 30) online.snaps.shift();
+  const own = online.pred.cars.find((car) => car.id === ownId);
+  const before = own && online.predActive ? { x: own.x, z: own.z, heading: own.heading } : null;
+  arcade.applyArcadeSnapshot(race, snap);
+  arcade.applyArcadeSnapshot(online.pred, snap);
+  online.latest = snap;
+  online.recvAt = now;
+  const mine = online.pred.cars.find((car) => car.id === ownId);
+  if (!mine || !snap.started || snap.over || mine.wrecked || mine.finished) {
+    online.predActive = false;
+    online.corr = { x: 0, z: 0, h: 0 };
+    return;
+  }
+  // l'état serveur a l'âge d'un aller-retour : on l'avance de ce délai avec la dernière entrée, puis on mesure l'écart avec la voiture prédite
+  arcade.predictArcadeCar(online.pred, ownId, online.lastInput || {}, Math.min(0.3, online.rtt));
+  const corr = online.corr;
+  const ex = before ? before.x - mine.x + corr.x : 0, ez = before ? before.z - mine.z + corr.z : 0;
+  online.corr = before && Math.hypot(ex, ez) <= 6 ? { x: ex, z: ez, h: angleDelta(before.heading, mine.heading) + corr.h } : { x: 0, z: 0, h: 0 };
+  online.predActive = true;
+}
+
+// État d'une voiture au temps serveur `time` : interpolation entre deux instantanés, extrapolation courte au-delà du dernier.
+function sampleCar(id, time) {
+  const list = online.snaps;
+  let index = list.length - 1;
+  while (index > 0 && list[index].t > time) index--;
+  const a = list[index]?.cars.get(id);
+  if (!a) return null;
+  const next = list[index + 1]?.cars.get(id);
+  if (list[index].t > time) return a;
+  if (!next) {
+    const dt = Math.min(0.15, (time - list[index].t) / 1000);
+    return { ...a, x: a.x + Math.sin(a.heading) * a.speed * dt, z: a.z + Math.cos(a.heading) * a.speed * dt };
+  }
+  if (Math.hypot(next.x - a.x, next.z - a.z) > 20) return next;
+  const f = clamp((time - list[index].t) / (list[index + 1].t - list[index].t), 0, 1);
+  const mix = (u, v) => u + (v - u) * f;
+  return { x: mix(a.x, next.x), z: mix(a.z, next.z), heading: a.heading + angleDelta(next.heading, a.heading) * f, speed: mix(a.speed, next.speed), lateralSpeed: mix(a.lateralSpeed, next.lateralSpeed), steer: mix(a.steer, next.steer) };
+}
+
+function sendDrive() {
+  const car = ownCar();
+  if (!car || !ownToken || online.latest === null) return;
+  const keys = arcade.arcadeInputFromKeys(driveKeys);
+  online.lastInput = { throttle: keys.throttle, brake: keys.brake, steer: keys.steer, handbrake: keys.handbrake };
+  const input = { ...online.lastInput, fireBack: online.fireBack, fireCount: online.fireCount, swapCount: online.swapCount };
+  const json = JSON.stringify(input);
+  const now = performance.now();
+  if (json === online.sentJson && now - online.sentAt < 250) return;
+  online.sentJson = json;
+  online.sentAt = now;
+  fetch('/drive', { method: 'POST', body: JSON.stringify({ token: ownToken, seq: online.seq++, input }) })
+    .then(() => { online.rtt += ((performance.now() - now) / 1000 - online.rtt) * 0.2; }, () => {});
+}
+
+function updateOnline(dt) {
+  const latest = online.latest;
+  race.events = online.pending;
+  online.pending = [];
+  if (!latest) return;
+  const elapsed = Math.min(0.1, (Date.now() - online.recvAt) / 1000);
+  if (latest.started) race.time = latest.time + elapsed;
+  else race.countdown = Math.max(0.001, latest.countdown - elapsed);
+  carViews = carViews.filter((view) => race.cars.includes(view.car) || (removeCarView(view), false));
+  const time = Date.now() + online.offset - interpDelay;
+  const mine = online.predActive ? online.pred.cars.find((car) => car.id === ownId) : null;
+  for (const car of race.cars) {
+    if (car.id === ownId && mine) continue;
+    const state = sampleCar(car.id, time);
+    if (state) Object.assign(car, { x: state.x, z: state.z, heading: state.heading, speed: state.speed, lateralSpeed: state.lateralSpeed, steer: state.steer });
+  }
+  const own = ownCar();
+  if (own && mine) {
+    arcade.predictArcadeCar(online.pred, ownId, online.lastInput || {}, dt);
+    const k = Math.exp(-10 * dt);
+    online.corr.x *= k; online.corr.z *= k; online.corr.h *= k;
+    Object.assign(own, { x: mine.x + online.corr.x, z: mine.z + online.corr.z, heading: mine.heading + online.corr.h, speed: mine.speed, lateralSpeed: mine.lateralSpeed, steer: mine.steer });
+  }
+  sendDrive();
+}
+
+const courseHostSettings = () => ({ map: online.map, opponents: online.opponents, laps: online.laps });
+function updateCourseHost() {
+  const box = element('courseHost');
+  box.hidden = !online.active;
+  if (!online.active) return;
+  const isHost = ownId === hostId;
+  const host = lobbyPlayers.find((player) => player.id === hostId);
+  const settings = courseHostSettings();
+  for (const button of box.querySelectorAll('.seg button')) {
+    markSelected(button, String(settings[button.parentElement.dataset.setting]) === button.dataset.value);
+    button.disabled = !isHost;
+  }
+  element('courseLaunch').hidden = !isHost;
+  element('courseHint').hidden = isHost;
+  element('courseHint').textContent = `En attente de ${host ? host.name : 'l’hôte'}…`;
+  element('lobby').querySelector('h1').innerHTML = isHost ? 'COURSE <span>EN LIGNE</span>' : `COURSE DE <span>${escapeHtml(host ? host.name : '')}</span>`;
+  element('shareBox').querySelector('.label').textContent = `Salon ${online.roomId} · lien à partager`;
+}
+element('courseHost').addEventListener('click', (event) => {
+  const button = event.target.closest('.seg button');
+  if (!button) return;
+  const setting = button.parentElement.dataset.setting;
+  post('/settings', { token: ownToken, [setting]: setting === 'laps' ? Number(button.dataset.value) : button.dataset.value });
+  button.blur();
+});
+element('courseLaunch').addEventListener('click', (event) => {
+  post('/start', { token: ownToken });
+  event.currentTarget.blur();
+});
+element('resultRestart').addEventListener('click', (event) => {
+  post('/start', { token: ownToken });
+  event.currentTarget.blur();
+});
 
 let arcadeLevel = 'normal';
 try { arcadeLevel = localStorage.getItem('arcadeLevel') || arcadeLevel; } catch {}
@@ -3847,7 +4048,12 @@ function startArcade() {
 async function refreshRooms() {
   if (!element('menu').hidden) {
     try {
-      const openRooms = await (await fetch('/rooms')).json();
+      const allRooms = await (await fetch('/rooms')).json();
+      const openRooms = allRooms.filter((room) => room.mode !== 'course');
+      const courseRooms = allRooms.filter((room) => room.mode === 'course');
+      setHtmlIfChanged(element('courseRoomList'), courseRooms.length
+        ? courseRooms.map((room) => `<div class="room"><span>Course de ${escapeHtml(room.host)}<em>${room.players}/${room.maxPlayers} · ${room.full ? 'pleine' : room.racing ? 'en course' : 'en attente'}</em></span><button value="${escapeHtml(room.id)}" ${room.full ? 'disabled' : ''}>${room.full ? 'Pleine' : room.racing ? 'Regarder' : 'Rejoindre'}</button></div>`).join('')
+        : '<div class="hint">Aucune course en ligne ouverte.</div>');
       setHtmlIfChanged(element('roomList'), openRooms.length
         ? openRooms.map((room) => `<div class="room"><span>Course de ${escapeHtml(room.host)}<em>${room.players}/${room.maxPlayers} · ${room.full ? 'pleine' : room.racing ? 'en course' : 'en attente'}</em></span><button value="${escapeHtml(room.id)}" ${room.full ? 'disabled' : ''}>${room.full ? 'Pleine' : room.racing ? 'Regarder' : 'Rejoindre'}</button></div>`).join('')
         : '<div class="hint">Aucune course ouverte pour l’instant. Ouvrez-en une !</div>');
@@ -3871,6 +4077,7 @@ element('joinForm').addEventListener('submit', (event) => {
   }
   const choice = event.submitter ? event.submitter.value : menuMode === 'course' ? 'arcade' : 'new';
   if (choice === 'arcade') startArcade();
+  else if (choice === 'online') enterRoom('new', 'course');
   else enterRoom(choice);
 });
 
@@ -3914,9 +4121,17 @@ addEventListener('keydown', (event) => {
   if (race.arcade) {
     if (event.code === 'Escape') return event.repeat ? undefined : pressEscape();
     if (event.code === 'Enter') {
-      if (!event.repeat && ownCar()?.finished) startArcade();
+      if (race.online) { if (!event.repeat && race.over && ownId === hostId) post('/start', { token: ownToken }); }
+      else if (!event.repeat && ownCar()?.finished) startArcade();
+    } else if (race.online && !ownCar() && (event.code === 'ArrowLeft' || event.code === 'ArrowRight')) {
+      event.preventDefault();
+      if (!event.repeat) watchNeighbour(event.code === 'ArrowRight' ? 1 : -1);
     } else if (drivingCodes.has(event.code) && !event.ctrlKey && !event.metaKey) {
       event.preventDefault();
+      if (race.online && !event.repeat) {
+        if (event.code === 'ShiftLeft' || event.code === 'ShiftRight') { online.fireCount++; online.fireBack = driveKeys.has('ArrowDown') || driveKeys.has('KeyS'); }
+        if (event.code === 'KeyE') online.swapCount++;
+      }
       driveKeys.add(event.code);
       if (event.code === 'ArrowUp' || event.code === 'KeyW') helpState.accelSeen = true;
     }
@@ -4009,7 +4224,8 @@ renderer.setAnimationLoop(() => {
   watchFrameRate(rawDt, clock.elapsedTime);
   const raceExists = race.startAt > 0;
   if (race.arcade) {
-    arcade.stepArcade(race, { [ownId]: arcade.arcadeInputFromKeys(driveKeys) }, dt);
+    if (race.online) updateOnline(dt);
+    else arcade.stepArcade(race, { [ownId]: arcade.arcadeInputFromKeys(driveKeys) }, dt);
     consumeArcadeEvents();
     syncArcadeFx(dt);
   } else if (raceExists) stepRace(race, Date.now() + clockOffset, dt, ownId);
@@ -4041,7 +4257,8 @@ renderer.setAnimationLoop(() => {
   element('lobby').hidden = !ownId || raceExists;
   if (raceExists) updateHud(focus);
   else updateLobby();
-  updateHostControls(Boolean(ownId) && !race.arcade && (!raceExists || focus.finished), raceExists);
+  updateHostControls(Boolean(ownId) && !race.arcade && !online.active && (!raceExists || focus.finished), raceExists);
+  updateCourseHost();
   if (sound) {
     updateListener();
     for (const view of carViews) updateVehicleSound(view, dt);

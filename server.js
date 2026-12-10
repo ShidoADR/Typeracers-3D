@@ -236,13 +236,11 @@ function recordKeys(player, report) {
 
 // ---- Mode course ----
 
-// La piste est celle du jeu : on exécute le bloc <script id="simulation"> d'index.html (buildTrack) avec le three local, sans réseau.
-// ponytail: dépend du texte d'index.html ; extraire buildTrack dans un module partagé le supprimerait (voir rapport).
+// La piste est celle du jeu : track.js (partagé avec index.html) exécuté avec le three local, sans réseau.
 let trackPromise;
 async function loadTrack() {
   const THREE = await import(pathToFileURL(path.join(__dirname, 'vendor/three/build/three.module.js')));
-  const html = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
-  const script = html.match(/<script id="simulation">([\s\S]*?)<\/script>/)[1];
+  const script = fs.readFileSync(path.join(__dirname, 'track.js'), 'utf8');
   const context = vm.createContext({ THREE });
   const { points, tangents, length, trackWidth } = vm.runInContext(`${script}\n;({ ...buildTrack(), trackWidth })`, context);
   const plain = ({ x, z }) => ({ x, z });
@@ -481,6 +479,9 @@ const server = http.createServer(async (request, response) => {
   } else if (request.method === 'GET' && url.pathname === '/arcade.js') {
     response.writeHead(200, { 'Content-Type': assetTypes['.js'] });
     fs.createReadStream(path.join(__dirname, 'arcade.js')).pipe(response);
+  } else if (request.method === 'GET' && url.pathname === '/track.js') {
+    response.writeHead(200, { 'Content-Type': assetTypes['.js'] });
+    fs.createReadStream(path.join(__dirname, 'track.js')).pipe(response);
   } else if (request.method === 'GET' && url.pathname === '/stats.js') {
     response.writeHead(200, { 'Content-Type': assetTypes['.js'] });
     fs.createReadStream(path.join(__dirname, 'stats.js')).pipe(response);
