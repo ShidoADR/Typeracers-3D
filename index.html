@@ -2595,7 +2595,11 @@ function updateSpectators(dt) {
     for (const mesh of casters) mesh.castShadow = casts;
     entry.pendingTime += dt;
     const refreshInterval = distance < 50 ? 0 : distance < 120 ? 0.1 : 0.25;
-    if (entry.pendingTime < refreshInterval || !spectatorFrustum.intersectsSphere(spectatorBounds.set(spectator.position, 3))) continue;
+    // Chaque spectateur skinné coûte ~5 appels de dessin et ~5 000 triangles, dans chaque passe (vue, ombres, GTAO, rétroviseur). La caméra regarde le long de la piste : en sprint,
+    // le public de l'arrivée (1,7 km devant) est dans le champ et était dessiné pendant tout le départ. On ne garde que ceux à moins de 200 m, dans le champ ou à moins de 90 m (rétroviseur).
+    const inView = spectatorFrustum.intersectsSphere(spectatorBounds.set(spectator.position, 3));
+    spectator.visible = distance < 200 && (inView || distance < 90);
+    if (entry.pendingTime < refreshInterval || !inView || !spectator.visible) continue;
     mixer.update(entry.pendingTime);
     entry.pendingTime = 0;
   }
@@ -3720,6 +3724,14 @@ function removeCarView(view) {
   scene.remove(view.mesh);
   setWreckLook(view, false);
   view.bubble?.material.dispose();
+  // textures dessinées sur canvas (numéro de porte, étiquette de nom) : une par voiture et par course, jamais libérées sinon
+  view.mesh.traverse((node) => {
+    for (const material of [node.material].flat()) {
+      if (!material?.map?.isCanvasTexture) continue;
+      material.map.dispose();
+      material.dispose();
+    }
+  });
   const voice = view.voice;
   if (!voice) return;
   voice.out.gain.setTargetAtTime(0, sound.context.currentTime, 0.05);
