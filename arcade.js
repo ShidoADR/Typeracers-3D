@@ -120,18 +120,27 @@ const arcade = (() => {
   const BOT_ROCKET_RANGE = 80, BOT_MINE_RANGE = 30, BOT_SHOCK_RANGE = 10, BOT_REPAIR_BELOW = 50;
   const BOT_SHIELD_MEAN = 8;       // s : bouclier tiré au hasard en moyenne toutes les 8 s
   const BOT_DELAY_MIN = 1.2, BOT_DELAY_SPAN = 2; // s entre deux usages, propre à chaque bot
-  // Modèles : top = vitesse max (m/s), accel (m/s², pente à l'arrêt), yaw/grip = facteurs, half = demi-largeur, mass = masse relative (collisions).
+  // Modèles : top = vitesse max (m/s), accel (m/s², pente à l'arrêt), yaw/grip = facteurs, half = demi-largeur, mass = masse relative (collisions),
+  // toughness = multiplicateur des dégâts reçus (plus petit = plus solide), accelFalloff (optionnel) = vitesse (m/s) à laquelle l'accélération a déjà chuté de moitié.
   const STYLES = {
-    rallye:     { top: 55, accel: 22, yaw: 1.00, grip: 1.00, half: 1.0, mass: 1 },
-    coupe:      { top: 57, accel: 21, yaw: 0.97, grip: 0.97, half: 1.0, mass: 0.95 },
-    pickup:     { top: 53, accel: 21, yaw: 0.97, grip: 1.03, half: 1.1, mass: 1.25 },
-    buggy:      { top: 54, accel: 23, yaw: 1.03, grip: 0.95, half: 1.0, mass: 0.85 },
-    f1:         { top: 58, accel: 23, yaw: 1.03, grip: 1.05, half: 0.9, mass: 0.7 },
-    moto:       { top: 55, accel: 24, yaw: 1.06, grip: 0.95, half: 0.5, mass: 0.45 },
-    trottinette:{ top: 50, accel: 22, yaw: 1.10, grip: 1.00, half: 0.5, mass: 0.3 },
-    trex:       { top: 52, accel: 20, yaw: 0.97, grip: 1.00, half: 1.2, mass: 2.2 },
+    rallye:     { top: 55, accel: 22, yaw: 1.000, grip: 1.00, half: 1, mass: 1, toughness: 1 },
+    coupe:      { top: 58.6, accel: 22, yaw: 0.979, grip: 0.82, half: 1, mass: 0.95, toughness: 1 },
+    pickup:     { top: 58, accel: 22, yaw: 1.016, grip: 1.00, half: 0.95, mass: 1.5, toughness: 0.6 },
+    buggy:      { top: 52, accel: 28, yaw: 0.973, grip: 1.00, half: 1, mass: 0.8, toughness: 1.2 },
+    f1:         { top: 58.6, accel: 20, yaw: 0.806, grip: 1.10, half: 0.9, mass: 0.6, toughness: 2.5 },
+    moto:       { top: 54, accel: 24, yaw: 1.039, grip: 0.62, half: 0.5, mass: 0.45, toughness: 1.5 },
+    trottinette:{ top: 50, accel: 38, yaw: 1.045, grip: 1.00, half: 0.4, mass: 0.3, toughness: 1.6, accelFalloff: 30 },
+    trex:       { top: 58, accel: 22, yaw: 1.170, grip: 1.00, half: 1, mass: 2.4, toughness: 0.35 },
   };
   const DEFAULT_STYLE = 'rallye';
+
+  // Accélération (m/s²) du style à la vitesse v : pente à l'arrêt, nulle à la vitesse max, et chute avec la vitesse si accelFalloff.
+  const accelAt = (st, v, top = st.top) => st.accel * (1 - v / top) / (st.accelFalloff ? 1 + Math.max(0, v) / st.accelFalloff : 1);
+  // Lacet effectif (rad/s plein braquage) : le lacet du style, entamé par une adhérence faible (la voiture glisse, la trajectoire s'élargit).
+  const massYaw = (st) => Math.pow(st.mass, -0.3); // un poids lourd pivote moins : le lacet est divisé par masse^0,3 (la rallye pèse 1)
+  // Agilité d'un style (lacet effectif relatif) : une seule fonction pour la physique des bots, la note de maniabilité et le test.
+  const agility = (st) => st.yaw * Math.sqrt(st.grip) * massYaw(st);
+  const effectiveYaw = (st) => YAW_RATE * agility(st);
 
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
   const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -355,7 +364,7 @@ const arcade = (() => {
     const wanted = clamp(-err * BOT_STEER_GAIN, -1, 1);
     bot.steerCmd += (wanted - bot.steerCmd) * Math.min(1, STEP * 14 * bot.react);
     // Vitesse sûre : v·k <= marge · yaw(v)  =>  (k/F)v² + k·v - marge·Y = 0
-    const yawMax = YAW_RATE * st.yaw * bot.margin;
+    const yawMax = effectiveYaw(st) * bot.margin;
     const boosted = car.boostUntil > race.time;
     let limit = st.top * bot.speedFrac * boostFactors(race, car).top, maxK = 0;
     for (let d = 0; d <= BOT_BRAKE_HORIZON; d += sp * 3) {
@@ -412,14 +421,14 @@ const arcade = (() => {
     const steerIn = clamp(input.steer || 0, -1, 1), hb = !!input.handbrake;
     car.steer += (steerIn - car.steer) * Math.min(1, h * (Math.abs(steerIn) < Math.abs(car.steer) ? STEER_RETURN : STEER_RESPONSE));
     let vf = car.speed, vl = car.lateralSpeed;
-    if (throttle > 0) vf += (vf < 0 ? BRAKE_DECEL : st.accel * (1 - vf / top) * boost.accel) * throttle * h;
+    if (throttle > 0) vf += (vf < 0 ? BRAKE_DECEL : accelAt(st, vf, top) * boost.accel) * throttle * h;
     if (brake > 0) vf = vf > 0 ? Math.max(0, vf - BRAKE_DECEL * brake * h) : Math.max(-REVERSE_MAX, vf - REVERSE_ACCEL * brake * h);
     if (throttle === 0 && brake === 0) vf -= Math.sign(vf) * Math.min(Math.abs(vf), (COAST_DRAG * Math.abs(vf) + ROLL_RESISTANCE) * h);
     if (hb && vf > 0) vf = Math.max(0, vf - HANDBRAKE_DRAG * h);
     vf = Math.max(vf, -REVERSE_MAX);
     if (vf > top) vf = Math.max(top, vf - OVERSPEED_DECAY * h); // retour doux après la nitro
     // Rotation du cap : la vitesse du monde est conservée, donc la part latérale naît du braquage.
-    const yaw = YAW_RATE * st.yaw * car.steer * clamp(Math.abs(vf) / STEER_FULL_SPEED, 0, 1)
+    const yaw = YAW_RATE * st.yaw * massYaw(st) * car.steer * clamp(Math.abs(vf) / STEER_FULL_SPEED, 0, 1)
       / (1 + Math.abs(vf) / STEER_FALLOFF) * (hb ? HANDBRAKE_YAW : 1) * (vf < 0 ? -1 : 1);
     let sin = Math.sin(car.heading), cos = Math.cos(car.heading);
     let vx = vf * sin + vl * -cos, vz = vf * cos + vl * sin;
@@ -492,6 +501,7 @@ const arcade = (() => {
   // Rend true si les dégâts passent ; faux si ignorés ou absorbés par le bouclier (le bouclier annule aussi l'effet).
   function hurt(race, car, amount, source, by) {
     if (amount <= 0 || !canInteract(car) || isGhost(race, car)) return false;
+    amount *= STYLES[car.style].toughness; // solidité du style : s'applique à toutes les sources (bords, voitures, mine, fusée, onde)
     if (car.shieldUntil > race.time) {
       car.shieldUntil = 0;
       emit(race, { type: 'shieldBlock', id: car.id });
@@ -810,7 +820,38 @@ const arcade = (() => {
         : b.progress - a.progress || order.get(a) - order.get(b)));
   }
 
+  // ---- Fiche et notes d'un véhicule (affichage) ----
+  const KMH = 3.6;
+  // Temps (s) pour atteindre la vitesse cible (m/s) depuis l'arrêt, calculé avec la même courbe d'accélération que la physique.
+  function timeTo(st, target) {
+    let v = 0, t = 0;
+    while (v < target && t < 60) { v += accelAt(st, v) * STEP; t += STEP; }
+    return t;
+  }
+  // Valeurs brutes d'un style (inconnu : rallye).
+  function vehicleProfile(style) {
+    const key = STYLES[style] ? style : DEFAULT_STYLE, st = STYLES[key];
+    return { style: key, top: st.top * KMH, zeroTo50: timeTo(st, 50 / KMH), zeroTo100: timeTo(st, 100 / KMH), yaw: st.yaw, grip: st.grip, mass: st.mass, toughness: st.toughness, half: st.half };
+  }
+  // Notes 1 à 5 par pas de 0,5, relatives à la rallye (3 partout) : note = 3 + k × écart relatif à la rallye, bornée.
+  // k par axe : l'extrême de l'axe touche 1 ou 5 sans écraser les autres. Chaque écart est un gain relatif (0 = comme la rallye).
+  //  - accélération : le départ compte pour 0,7 (0-50), la fin pour 0,3 (0-100) ;
+  //  - maniabilité : lacet effectif (celui des bots : lacet × √adhérence × masse^-0,3, la même fonction `agility` que la physique) ;
+  //  - solidité : masse / toughness, en logarithme (facteur 30 entre extrêmes).
+  const RATED = {
+    vitesse: [20, (p, r) => p.top / r.top - 1],
+    acceleration: [20, (p, r) => 0.7 * (r.zeroTo50 / p.zeroTo50 - 1) + 0.3 * (r.zeroTo100 / p.zeroTo100 - 1)],
+    maniabilite: [14, (p, r) => agility(p) / agility(r) - 1],
+    solidite: [1.3, (p, r) => Math.log(p.mass / p.toughness) - Math.log(r.mass / r.toughness)],
+  };
+  function vehicleRatings(style) {
+    const me = vehicleProfile(style), ref = vehicleProfile(DEFAULT_STYLE), out = {};
+    for (const [name, [k, gap]] of Object.entries(RATED)) out[name] = clamp(Math.round((3 + k * gap(me, ref)) * 2) / 2, 1, 5);
+    return out;
+  }
+
   return {
+    vehicleProfile, vehicleRatings,
     createArcadeRace, stepArcade, arcadeRanking, arcadeInputFromKeys, STYLES, DIFFICULTIES, STEP, COUNTDOWN, BOT_GRACE,
     BONUSES, MAX_BONUSES, MAX_HEALTH, NITRO_TOP, WRECK_TIME, GHOST_TIME, PICKUP_RESPAWN, SHOCK_RADIUS,
     BOOST_PADS_PER_LAP, PAD_TIME, PAD_TOP, PAD_RETRIGGER, PAD_WIDTH, PAD_LENGTH,

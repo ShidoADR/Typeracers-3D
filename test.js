@@ -826,10 +826,97 @@ async function checkBoostPads() {
   console.log('arcade plaques prises par les bots (6 bots, 3 tours, seeds 3-5) :', JSON.stringify(taken), '| normal seed 3 :', without.mean.toFixed(1), '->', withPads.mean.toFixed(1), 's');
 }
 
+// Caractère des véhicules : notes, solidité, équilibre des temps et des victoires (bots).
+async function checkArcadeVehicles() {
+  const { buildTrack, trackWidth } = await loadSimulation();
+  const track = buildTrack();
+  const names = Object.keys(arcade.STYLES);
+  const best = (key) => Math.max(...names.map((n) => arcade.vehicleRatings(n)[key]));
+  // Notes : 4 clés, de 1 à 5 par pas de 0,5, extrêmes attendus, style inconnu -> rallye
+  for (const name of names) {
+    const ratings = arcade.vehicleRatings(name);
+    assert.deepEqual(Object.keys(ratings), ['vitesse', 'acceleration', 'maniabilite', 'solidite']);
+    for (const value of Object.values(ratings)) assert.ok(value >= 1 && value <= 5 && value * 2 === Math.round(value * 2), `${name} ${JSON.stringify(ratings)}`);
+  }
+  assert.deepEqual(arcade.vehicleRatings('inconnu'), arcade.vehicleRatings('rallye'));
+  assert.deepEqual(Object.values(arcade.vehicleRatings('rallye')), [3, 3, 3, 3], 'la rallye vaut 3 partout');
+  assert.ok(arcade.vehicleRatings('trottinette').acceleration >= 4 && arcade.vehicleRatings('buggy').acceleration >= 4 && arcade.vehicleRatings('moto').acceleration >= 4);
+  assert.ok(arcade.vehicleRatings('f1').maniabilite > arcade.vehicleRatings('coupe').maniabilite && arcade.vehicleRatings('coupe').maniabilite < 3);
+  assert.ok(arcade.vehicleRatings('pickup').maniabilite <= 2 && arcade.vehicleRatings('trex').maniabilite <= 2 && arcade.vehicleRatings('moto').maniabilite >= 3.5);
+  assert.ok(arcade.vehicleRatings('pickup').solidite >= 4 && arcade.vehicleRatings('moto').solidite <= 1.5 && arcade.vehicleRatings('trottinette').solidite <= 1.5);
+  assert.equal(arcade.vehicleRatings('f1').vitesse, best('vitesse'));
+  assert.equal(arcade.vehicleRatings('trex').solidite, best('solidite'));
+  assert.equal(Math.max(arcade.vehicleRatings('moto').maniabilite, arcade.vehicleRatings('trottinette').maniabilite), best('maniabilite'));
+  assert.ok(names.every((n) => arcade.vehicleRatings('trottinette').vitesse <= arcade.vehicleRatings(n).vitesse), 'trottinette la plus lente');
+  // Fiche brute : la trottinette démarre plus vite que la rallye (0-50) et reste proche sur le 0-100 (accelFalloff)
+  const prof = (n) => arcade.vehicleProfile(n);
+  assert.deepEqual(Object.keys(prof('trex')).sort(), ['grip', 'half', 'mass', 'style', 'top', 'toughness', 'yaw', 'zeroTo100', 'zeroTo50']);
+  assert.equal(prof('inconnu').style, 'rallye');
+  assert.ok(prof('trottinette').zeroTo50 < prof('rallye').zeroTo50 && prof('trottinette').zeroTo100 < prof('rallye').zeroTo100 * 1.2);
+  assert.ok(prof('f1').top > prof('rallye').top && prof('trex').mass > prof('pickup').mass && prof('pickup').mass > prof('rallye').mass);
+
+  // Rayon de virage réel (même vitesse 20 m/s, plein braquage, piste très large) : suit l'ordre des notes de maniabilité
+  const radius = (style) => {
+    const r = arcade.createArcadeRace({ track, trackWidth: 400, drivers: [{ id: 'a', human: true, style }] });
+    const car = r.cars[0], turn = { throttle: 0, brake: 0, steer: 1, handbrake: false };
+    let h0 = 0;
+    for (let t = 0; t < 3.1 * 60 + 150; t++) {
+      if (t >= 3.1 * 60) { car.speed = 20; car.lateralSpeed = 0; }
+      if (t === 3.1 * 60 + 60) h0 = car.heading;
+      arcade.stepArcade(r, { a: turn }, 1 / 60);
+    }
+    return 20 / (Math.abs(car.heading - h0) / 1.5);
+  };
+  const rad = Object.fromEntries(names.map((n) => [n, radius(n)]));
+  assert.ok(rad.trottinette < rad.f1 && rad.f1 < rad.pickup, `rayons ${JSON.stringify(rad)}`);
+  assert.ok(rad.buggy < rad.rallye && rad.rallye < rad.trex, `rayons ${JSON.stringify(rad)}`);
+  console.log('arcade rayon de virage à 20 m/s (m) :', names.map((n) => `${n} ${rad[n].toFixed(1)}`).join(' | '));
+
+  // Même choc (une mine posée sur la voiture à l'arrêt) : le T-Rex perd moins que la moto, à l'identique du multiplicateur
+  const race = arcade.createArcadeRace({ track, trackWidth, drivers: [{ id: 'a', human: true, style: 'trex' }, { id: 'b', human: true, style: 'moto' }] });
+  for (let t = 0; t < 3.1 * 60; t++) arcade.stepArcade(race, {}, 1 / 60);
+  for (const car of race.cars) race.mines.push({ id: race.nextId++, x: car.x, z: car.z, owner: 'z', armedAt: 0, expiresAt: Infinity });
+  arcade.stepArcade(race, {}, 1 / 60);
+  const lost = Object.fromEntries(race.cars.map((c) => [c.style, arcade.MAX_HEALTH - c.health]));
+  assert.ok(lost.trex > 0 && lost.trex < lost.moto, `dégâts de mine ${JSON.stringify(lost)}`);
+  assert.ok(Math.abs(lost.trex / lost.moto - arcade.STYLES.trex.toughness / arcade.STYLES.moto.toughness) < 1e-6);
+
+  // Temps de course seul (3 tours, même graine, même niveau) : chaque style à ±6 % de la rallye
+  const play = (drivers, seed) => {
+    const r = arcade.createArcadeRace({ track, trackWidth, drivers, seed });
+    for (let t = 0; t < 500 * 60 && !r.over; t++) {
+      arcade.stepArcade(r, {}, 1 / 60);
+      for (const car of r.cars) assert.ok(Math.abs(car.lateral) <= trackWidth / 2 + 1e-6, 'reste sur la piste');
+    }
+    assert.ok(r.cars.every((c) => c.finished));
+    return r;
+  };
+  const solo = (style, seed) => play([{ id: 'a', style }], seed).cars[0].finishTime;
+  const times = {};
+  for (const name of names) times[name] = [3, 7].map((seed) => solo(name, seed) / solo('rallye', seed));
+  for (const name of names) for (const ratio of times[name]) assert.ok(Math.abs(ratio - 1) <= 0.06, `${name} seul : ${ratio}`);
+  console.log('arcade temps seul / rallye (seeds 3, 7) :', names.map((n) => `${n} ${times[n].map((x) => x.toFixed(3)).join('/')}`).join(' | '));
+
+  // Courses mixtes à 6 bots (grille tournante) : déterministes, jamais gagnées par le même style
+  const mixed = (seed) => {
+    const picked = names.filter((_, i) => i !== seed % 8 && i !== (seed + 3) % 8), turn = seed % 6;
+    return picked.slice(turn).concat(picked.slice(0, turn)).map((style, i) => ({ id: `b${i}`, style }));
+  };
+  const wins = Object.fromEntries(names.map((n) => [n, 0]));
+  for (let seed = 1; seed <= 12; seed++) {
+    const r = play(mixed(seed), seed);
+    wins[arcade.arcadeRanking(r)[0].style]++;
+    if (seed === 1) assert.deepEqual(r.cars.map((c) => c.finishTime), play(mixed(seed), seed).cars.map((c) => c.finishTime), 'déterministe');
+  }
+  assert.ok(Object.values(wins).filter((n) => n > 0).length >= 4 && Math.max(...Object.values(wins)) <= 8, `victoires ${JSON.stringify(wins)}`);
+  console.log('arcade victoires (6 bots mixtes, seeds 1-12) :', JSON.stringify(wins));
+}
+
 checkPunctureRule()
   .then(checkArcade)
   .then(checkArcadeCombat)
   .then(checkBoostPads)
+  .then(checkArcadeVehicles)
   .then(checkStats)
   .then(checkKeyNormalization)
   .then(checkCustomTextRules)

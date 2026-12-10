@@ -199,6 +199,15 @@
   .customText.invalid .customCount { color: var(--accent); }
   #modelChoices { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   #modelChoices button { padding: 12px 14px; border-radius: var(--radius); text-align: left; }
+  #vehicleStats { grid-column: 1 / -1; padding-top: 2px; }
+  #modelChoices:has(#vehicleStats:not([hidden])) button { padding-block: 8px; }
+  #vehicleBlurb { font-size: 15px; font-weight: 600; line-height: 1.2; }
+  #vehicleBars { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 16px; margin-top: 3px; }
+  .statRow { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+  .statRow span { flex: 0 0 96px; }
+  .statBar { flex: 1; display: grid; grid-template-columns: repeat(5, 1fr); gap: 2px; }
+  .statBar i { height: 8px; border-radius: 2px; background: rgba(255, 255, 255, .14); background-image: linear-gradient(90deg, var(--accent) var(--fill, 0%), transparent var(--fill, 0%)); }
+  #vehicleLegend { margin-top: 2px; font-size: 12px; line-height: 1.2; font-weight: 500; color: var(--muted); }
   #colorChoices { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px 8px; }
   #colorChoices::after { content: "Déjà prise dans la course ? Vous recevez la suivante."; grid-column: 1 / -1; font-size: 14px; font-weight: 500; color: var(--muted); }
   #colorChoices button { width: 100%; max-width: 40px; aspect-ratio: 1; padding: 0; border-radius: 50%; border: 2px solid rgba(255, 255, 255, .35); }
@@ -365,7 +374,7 @@
         </div>
         <div id="customizePanels">
           <div id="skinChoices">
-            <div id="modelChoices" role="tabpanel" data-tab="model" aria-labelledby="tabModel"></div>
+            <div id="modelChoices" role="tabpanel" data-tab="model" aria-labelledby="tabModel"><div id="vehicleStats" hidden><div id="vehicleBlurb"></div><div id="vehicleBars"></div><div id="vehicleLegend">Caractéristiques en course arcade</div></div></div>
             <div id="colorChoices" role="tabpanel" data-tab="color" aria-labelledby="tabColor" hidden></div>
           </div>
           <div id="mapPicker">
@@ -1319,6 +1328,7 @@ function buildNumberMaterial(number) {
 const carStyles = {
   rallye: {
     label: 'Rallye',
+    blurb: 'Polyvalente, sans point faible',
     dust: { size: 0.35, rate: 0.7, back: 0.3, spread: 0.8, rise: 0.7, decay: 1.5 },
     sound: { kind: 'engine', file: 'moteur_rallye.wav', idle: 0.55, top: 1.35, gain: 0.65, cutoff: 2500 },
     body: [[-2.05, 0.38], [2, 0.38], [2.08, 0.62], [1.95, 0.86], [0.85, 0.98], [-1.9, 1], [-2.08, 0.8]],
@@ -1338,6 +1348,7 @@ const carStyles = {
   },
   coupe: {
     label: 'Coupé',
+    blurb: 'Très rapide, mais glisse en virage',
     dust: { size: 0.35, rate: 0.7, back: 0.3, spread: 0.8, rise: 0.7, decay: 1.5 },
     sound: { kind: 'engine', file: 'moteur_coupe.wav', idle: 1, top: 2.4, gain: 0.6, cutoff: 3500 },
     body: [[-2.1, 0.38], [2.1, 0.38], [2.18, 0.55], [1.9, 0.74], [0.7, 0.86], [-1.6, 0.92], [-2.15, 0.78]],
@@ -1354,6 +1365,7 @@ const carStyles = {
   },
   pickup: {
     label: 'Pick-up',
+    blurb: 'Lourd et costaud : pousse les autres',
     dust: { size: 0.4, rate: 0.7, back: 0.3, spread: 1, rise: 0.7, decay: 1.5 },
     sound: { kind: 'engine', file: 'moteur_pickup.wav', idle: 1, top: 2, gain: 0.8, cutoff: 1800 },
     body: [[-2.1, 0.45], [2.05, 0.45], [2.12, 0.75], [2, 1.02], [0.95, 1.1], [-2.1, 1.1]],
@@ -1375,6 +1387,7 @@ const carStyles = {
   },
   buggy: {
     label: 'Buggy',
+    blurb: 'Nerveux et agile, vite plafonné',
     dust: { size: 0.4, rate: 0.7, back: 0.3, spread: 1, rise: 0.7, decay: 1.5 },
     sound: { kind: 'engine', file: 'moteur_buggy.wav', idle: 1, top: 2.3, gain: 0.5, cutoff: 3000 },
     body: [[-1.9, 0.38], [2, 0.38], [2.1, 0.55], [1.6, 0.78], [0.6, 0.85], [-1.2, 0.9], [-1.9, 1.05]],
@@ -1398,6 +1411,7 @@ const carStyles = {
   // F1 : pas de forme de secours (sans voiture_f1.glb on retombe sur la rallye), monoplace tirée de tools/preparer_vehicules.js f1 ; cockpit ouvert, pilote assis bas sur x = 0 (sol du cockpit y ≈ 0,55).
   f1: {
     label: 'F1',
+    blurb: 'Rapide et précise, mais fragile',
     dust: { size: 0.3, rate: 0.7, back: 0.3, spread: 0.8, rise: 0.5, decay: 1.6 },
     sound: { kind: 'engine', file: 'moteur_coupe.wav', idle: 1.3, top: 3.2, gain: 0.55, cutoff: 5000 },
     seat: [0, 0.26, 0.15, 0.8],
@@ -1411,6 +1425,7 @@ const carStyles = {
   // `lean` = inclinaison du véhicule entier dans les virages (rad par unité de braquage, braquage <= 0,45), `flame` = [x, y] de la flamme du turbo, `dust` = réglages de la poussière (propre à chaque véhicule).
   moto: {
     label: 'Moto',
+    blurb: 'Nerveuse et agile, ne supporte pas les chocs',
     sound: { kind: 'engine', file: 'moteur_moto.wav', idle: 0.8, top: 1.9, gain: 0.55, cutoff: 4500 },
     wheels: ['wheel_f', 'wheel_r'],
     door: [0.62, 0.25], // le véhicule est relevé de 7 cm (tools/preparer_vehicules.js)
@@ -1422,6 +1437,7 @@ const carStyles = {
   },
   trottinette: {
     label: 'Trottinette',
+    blurb: 'Démarre comme une flèche, se faufile partout',
     sound: { kind: 'electric' },
     wheels: ['wheel_f', 'wheel_r'],
     door: null,
@@ -1438,6 +1454,7 @@ const carStyles = {
   // `steps` : les appuis de pied de la course tombent à `from` puis toutes les `every` secondes du clip, un bruit de pas à chacun.
   trex: {
     label: 'T-Rex',
+    blurb: 'Presque indestructible, bouscule tout',
     sound: { kind: 'creature' },
     creature: { saddle: 'bn_Spine2', tailZ: -2.6, nameY: 3.7, gait: { speed: 6, min: 0.3, max: 3.5 }, runFrom: 1.5, mouth: { from: 3.45, to: 5.37 }, steps: { from: 0.133, every: 0.6667 }, roar: { from: 2, to: 6, rate: 2 }, fade: 0.25 },
     wheels: [],
@@ -2546,14 +2563,31 @@ function markSelected(button, selected) {
 }
 
 function showSkinChoices() {
-  if (!element('modelChoices').children.length) {
-    element('modelChoices').innerHTML = Object.entries(carStyles).map(([model, { label }]) => `<button type="button" data-model="${model}">${label}</button>`).join('');
+  if (!element('modelChoices').querySelector('button')) {
+    element('modelChoices').insertAdjacentHTML('afterbegin', Object.entries(carStyles).map(([model, { label }]) => `<button type="button" data-model="${model}">${label}</button>`).join(''));
     element('colorChoices').innerHTML = skinColors.map((color, i) => `<button type="button" data-color="${color}" style="background:${cssColor(color)}" aria-label="${colorNames[i]}" title="${colorNames[i]}"></button>`).join('');
   }
   for (const button of element('skinChoices').querySelectorAll('button')) {
     markSelected(button, button.dataset.model ? button.dataset.model === skin.model : Number(button.dataset.color) === skin.color);
   }
   showChoiceSummary();
+  showVehicleStats();
+}
+
+const statLabels = [['vitesse', 'Vitesse'], ['acceleration', 'Accélération'], ['maniabilite', 'Maniabilité'], ['solidite', 'Solidité']];
+
+function showVehicleStats() {
+  const box = element('vehicleStats');
+  let ratings = null;
+  try { ratings = typeof arcade !== 'undefined' && typeof arcade.vehicleRatings === 'function' ? arcade.vehicleRatings(skin.model) : null; } catch { ratings = null; }
+  box.hidden = !ratings;
+  if (!ratings) return;
+  element('vehicleBlurb').textContent = carStyles[skin.model].blurb || '';
+  element('vehicleBars').innerHTML = statLabels.map(([key, label]) => {
+    const value = Math.max(0, Math.min(5, Number(ratings[key]) || 0));
+    const segments = [0, 1, 2, 3, 4].map((i) => `<i style="--fill:${Math.round(Math.max(0, Math.min(1, value - i)) * 100)}%"></i>`).join('');
+    return `<div class="statRow" role="img" aria-label="${label} : ${value} sur 5"><span>${label}</span><div class="statBar">${segments}</div></div>`;
+  }).join('');
 }
 
 function chooseSkin(choice) {
