@@ -1,3 +1,23 @@
+function watchFrameRate(rawDt, elapsed) {
+  // le chargement des premières secondes et un onglet masqué (rawDt énorme au retour) ne comptent pas
+  if (elapsed < 4 || document.hidden || rawDt > 0.25 || frameWatch.level >= qualitySteps.length - 1) return;
+  frameWatch.total += rawDt;
+  frameWatch.frames++;
+  if (frameWatch.total < 1) return;
+  const average = frameWatch.total / frameWatch.frames;
+  frameWatch.total = 0;
+  frameWatch.frames = 0;
+  if (average <= slowFrameSeconds) return;
+  // très lent (moins de 33 images/s) : un seul cran ne suffira pas, on en saute deux d'un coup plutôt que de traîner 2 s de plus à chaque palier
+  frameWatch.level = Math.min(qualitySteps.length - 1, frameWatch.level + (average > 0.03 ? 2 : 1));
+  const { ratio, gtao } = qualitySteps[frameWatch.level];
+  renderer.setPixelRatio(ratio);
+  composer.setPixelRatio(ratio);
+  renderer.setSize(innerWidth, innerHeight);
+  resizeComposer();
+  gtaoPass.enabled = gtao;
+}
+
 <!doctype html>
 <html lang="fr">
 <head>
@@ -954,7 +974,7 @@ function buildRocks(count, maximumDistance, hex) {
   });
 }
 
-function scatterModels(templates, spots, { size, castShadow, cell = 160 }) {
+function scatterModels(templates, spots, { size, castShadow, cell = 60 }) {
   const cells = new Map();
   for (const spot of spots) {
     const key = [Math.floor(spot.x / cell), Math.floor(spot.z / cell), Math.floor(Math.random() * templates.length)].join();
@@ -1000,7 +1020,7 @@ function buildForest() {
   const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 });
   const spots = roadsideSpots(1500, trackWidth / 2 + 6, 110).sort((a, b) => a.distance - b.distance);
   if (treeTemplates.length) scatterModels(treeTemplates, spots.splice(0, 700), { size: uniform(0.7, 1.1), castShadow: true });
-  if (farTreeTemplates.length) scatterModels(farTreeTemplates, spots, { size: uniform(0.7, 1.1), castShadow: false, cell: 600 });
+  if (farTreeTemplates.length) scatterModels(farTreeTemplates, spots, { size: uniform(0.7, 1.1), castShadow: false, cell: 200 });
   else {
     let from = 0;
     for (const [geometry, share, low, high] of trees) {
@@ -1282,7 +1302,7 @@ function buildDesert() {
 
   if (cactusTemplates.length) {
     scatterModels(cactusTemplates, roadsideSpots(100, 12, 110), { size: uniform(0.6, 1.1), castShadow: true });
-    scatterModels(cactusTemplates, roadsideSpots(40, 10, 100), { size: uniform(0.25, 0.45), castShadow: false, cell: 600 });
+    scatterModels(cactusTemplates, roadsideSpots(40, 10, 100), { size: uniform(0.25, 0.45), castShadow: false, cell: 200 });
   } else {
     const cactus = mergedParts([
       [new THREE.CylinderGeometry(0.35, 0.4, 4, 8), 0x3f7a3a, 0, 2, 0],
@@ -2177,6 +2197,43 @@ function explosionAt(x, z, size = 3) {
 function removeEffect(effect) {
   scene.remove(effect.mesh);
   effect.mesh.material.dispose();
+}
+
+// Préchauffage : les effets (étincelles, anneau, flash, mine, fusée, bouclier, caisse, tapis) compilent leur shader à la première apparition, soit un à-coup de 50 à 300 ms en pleine course ;
+// et dispose() d'un effet qui était le dernier à utiliser son programme le détruit, donc le suivant recompile. Des « ancres » invisibles gardent chaque programme vivant, compilé une fois pour toutes
+// pour l'écran (rétroviseur) et pour le composer (cible de rendu : espace colorimétrique et tonemapping différents, donc programmes différents).
+let fxWarmed = false;
+function warmArcadeFx() {
+  fxWarmed = true;
+  const assets = fxAssets();
+  emitSparks(0, -999, 0, 0);
+  const anchors = new THREE.Group();
+  const additive = { transparent: true, blending: THREE.AdditiveBlending, depthWrite: false };
+  const parts = [
+    [assets.ringGeometry, new THREE.MeshBasicMaterial({ color: 0x7fd8ff, ...additive, side: THREE.DoubleSide })],
+    [assets.flashGeometry, new THREE.MeshBasicMaterial({ color: 0xffa040, ...additive })],
+    [assets.bubbleGeometry, new THREE.MeshBasicMaterial({ color: 0x66ccff, opacity: 0.2, ...additive })],
+    [assets.mineGeometry, assets.mineMaterial],
+    [assets.rocketGeometry, assets.rocketMaterial],
+    [assets.trailGeometry, assets.trailMaterial],
+    [assets.crateGeometry, assets.crateMaterial],
+    [new THREE.PlaneGeometry(1, 1), assets.padMaterial],
+  ];
+  for (const [geometry, material] of parts) {
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.frustumCulled = false;
+    anchors.add(mesh);
+  }
+  const label = new THREE.Sprite(assets.crateLabel);
+  label.frustumCulled = false;
+  anchors.add(label);
+  anchors.position.y = -999;
+  scene.add(anchors);
+  renderer.compile(scene, camera);
+  renderer.setRenderTarget(composer.readBuffer);
+  renderer.compile(scene, camera);
+  renderer.setRenderTarget(null);
+  anchors.visible = false;
 }
 
 // Objets 3D liés à la course d'arcade en cours : caisses, mines, fusées, effets. Appelé chaque image après stepArcade.
@@ -4230,7 +4287,7 @@ function resizeComposer() {
 resizeComposer();
 
 // Qualité adaptative : sur un écran Retina (densité 2), GTAO, bloom et SMAA calculent 4 fois plus de pixels et l'image saccade.
-// Si les images durent en moyenne plus de 20 ms sur 2 s, on descend d'un cran (définition, puis GTAO coupé) ; on ne remonte pas pendant la session.
+// Si les images durent en moyenne plus de 20 ms sur 1 s, on descend d'un cran (définition, puis GTAO coupé) ; on ne remonte pas pendant la session.
 const qualitySteps = [
   { ratio: Math.min(devicePixelRatio, 2), gtao: true },
   { ratio: Math.min(devicePixelRatio, 1.5), gtao: true },
@@ -4274,6 +4331,7 @@ renderer.setAnimationLoop((stamp) => {
   restorePose();
   const raceExists = race.startAt > 0;
   if (race.arcade) {
+    if (!fxWarmed) warmArcadeFx();
     if (race.online) updateOnline(dt);
     else {
       arcade.stepArcade(race, { [ownId]: arcade.arcadeInputFromKeys(driveKeys) }, dt);
