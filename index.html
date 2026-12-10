@@ -71,12 +71,25 @@
   #speedometer.turbo { border-color: var(--accent); box-shadow: 0 0 28px rgba(255, 122, 26, .55); }
   #speedometer.turbo #combo { color: var(--accent); }
   #speedometer.turbo #comboBar i { background: var(--accent); }
-  #arcadeLevel { display: flex; align-items: center; gap: 8px; }
-  #arcadeLevel button { flex: 1; padding: 6px 8px; border: 1px solid var(--line); border-radius: var(--radius); background: rgba(255, 255, 255, .08); font-weight: 700; letter-spacing: .06em; text-transform: uppercase; cursor: pointer; }
-  #arcadeLevel button.selected { background: rgba(255, 122, 26, .2); box-shadow: 0 0 0 1px var(--accent); }
+  #hud.solo :is(#place, #leaderboard) { display: none; }
+  #soloInfo { top: var(--edge); right: var(--edge); width: 250px; display: grid; gap: 2px; font-size: 16px; font-variant-numeric: tabular-nums; }
+  #soloInfo div { display: flex; justify-content: space-between; gap: 10px; }
+  #soloInfo span { color: var(--muted); letter-spacing: 1px; }
+  #soloInfo .gain { color: var(--good); }
+  #soloInfo .loss { color: #ff6b6b; }
+  #bonusSlots .bonusSlot:first-child::after, #bonusSlots .bonusSlot:last-child::before { position: absolute; display: grid; place-items: center; min-width: 26px; height: 20px; padding: 0 5px; border: 1px solid rgba(255, 255, 255, .45); border-bottom-width: 3px; border-radius: 5px; background: rgba(20, 24, 34, .95); font-size: 11px; font-weight: 800; letter-spacing: 0; color: #fff; }
+  #bonusSlots .bonusSlot:first-child::after { content: "MAJ"; top: -12px; left: 50%; transform: translateX(-50%); }
+  #bonusSlots .bonusSlot:last-child::before { content: "E"; left: -29px; top: 50%; transform: translateY(-50%); }
+  #bonusBubble { position: relative; max-width: 360px; padding: 6px 14px; border-radius: 8px; background: var(--accent); color: #111; font-size: 16px; font-weight: 800; text-align: center; box-shadow: 0 4px 16px rgba(0, 0, 0, .5); }
+  #bonusBubble::after { content: ""; position: absolute; left: 50%; bottom: -6px; width: 12px; height: 12px; background: var(--accent); transform: translateX(-50%) rotate(45deg); }
+  #keysPanel { position: absolute; left: 50%; bottom: 17%; transform: translateX(-50%); padding: 14px 24px; border: 1px solid var(--line); border-radius: 10px; background: rgba(10, 13, 22, .6); backdrop-filter: blur(6px); pointer-events: none; }
+  #keysPanel h3 { margin-bottom: 8px; font-size: 13px; letter-spacing: .18em; text-transform: uppercase; color: var(--muted); }
+  #keysList { font-size: 18px; gap: 8px 28px; }
+  #keysList .keycap, #keysList kbd { min-width: 30px; height: 30px; font-size: 15px; }
+  #coach { position: absolute; left: 0; right: 0; bottom: 32%; padding: 6px 0 8px; text-align: center; font-size: 30px; font-weight: 900; letter-spacing: 2px; color: #111; background: linear-gradient(90deg, transparent, rgba(255, 122, 26, .92) 18%, rgba(255, 122, 26, .92) 82%, transparent); pointer-events: none; }
+  #coach kbd { background: rgba(255, 255, 255, .85); color: #111; font-size: 26px; }
   #healthBar.low { animation: lowHealth .5s steps(2) infinite; }
   @keyframes lowHealth { 50% { border-color: var(--danger); background: rgba(120, 10, 10, .85); } }
-  #arcadeHelp { font-size: 13px; letter-spacing: 1px; color: var(--muted); text-shadow: 0 1px 4px #000; }
   .bonusSlot { display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.1; }
   .bonusSlot b { font-size: 24px; }
   .bonusSlot small { font-size: 12px; letter-spacing: 1px; color: var(--muted); }
@@ -87,8 +100,8 @@
   #arcadeSlots { position: absolute; bottom: var(--edge); left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 8px; }
   #healthBar { position: static; width: 260px; height: 16px; padding: 3px; }
   #healthBar i { display: block; height: 100%; width: 100%; background: var(--good); }
-  #bonusSlots { display: flex; gap: 10px; }
-  .bonusSlot { position: static; width: 92px; height: 58px; padding: 4px; }
+  #bonusSlots { display: flex; gap: 32px; }
+  .bonusSlot { position: relative; width: 92px; height: 58px; padding: 4px; }
   #minimap { bottom: var(--edge); left: var(--edge); padding: 6px; }
   #speedometer { bottom: var(--edge); right: var(--edge); width: 230px; }
   #gauge { position: relative; display: grid; place-content: center; width: 150px; height: 150px; margin: 0 auto; text-align: center; }
@@ -173,7 +186,6 @@
   #menuPanel, #lobbyPanel { height: 100%; padding: clamp(14px, 3vh, 30px) clamp(20px, 2.2vw, 36px) clamp(10px, 2vh, 20px); background: var(--panel); backdrop-filter: blur(14px); border-right: 1px solid var(--line); font-weight: 500; }
   #menuPanel { display: flex; flex-direction: column; gap: clamp(8px, 2.2vh, 22px); width: clamp(440px, 38vw, 620px); }
   #menuPanel { overflow-y: auto; }
-  #controls[open] ul { margin-top: 6px; gap: 2px 12px; font-size: 15px; }
   #menuHead h1 { font-size: clamp(44px, 7.5vh, 76px); }
   #menuHead p { margin-top: 2px; font-size: 18px; line-height: 1.3; }
   .label { font-size: 14px; font-weight: 700; letter-spacing: .18em; text-transform: uppercase; color: var(--muted); }
@@ -231,14 +243,40 @@
   .modeCard strong { font-size: 30px; font-weight: 900; letter-spacing: .1em; color: var(--accent); }
   .modeCard span { font-size: 18px; font-weight: 500; line-height: 1.35; }
   @media (max-width: 760px) { #modeCards { grid-template-columns: 1fr; } .modeCard { min-height: 0; } }
-  #controls { border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 14px; }
-  #controls summary { cursor: pointer; font-size: 14px; font-weight: 700; letter-spacing: .18em; text-transform: uppercase; color: var(--muted); }
-  #controls ul { list-style: none; margin-top: 8px; display: grid; grid-template-columns: 1fr 1fr; gap: 4px 16px; font-size: 16px; }
-  #controls kbd { padding: 1px 7px; border: 1px solid var(--line); border-radius: 4px; background: rgba(255, 255, 255, .08); font: inherit; font-weight: 700; }
   .modes { display: grid; grid-template-columns: 1.3fr 1fr; gap: var(--gap); }
   :is(.modes, #roomList) button { border: 1px solid var(--line); border-radius: var(--radius); background: rgba(255, 255, 255, .08); font-weight: 700; letter-spacing: .08em; text-transform: uppercase; cursor: pointer; transition: transform .15s, background .15s; }
   #courseStart { grid-template-columns: 1fr; }
-  #courseStart button { min-height: 64px; font-size: 26px; }
+  .secHead { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 700; letter-spacing: .18em; text-transform: uppercase; color: var(--muted); }
+  .secHead b { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; border: 1px solid var(--line); font-size: 11px; letter-spacing: 0; color: #fff; }
+  #arcadeLevel { display: flex; flex-direction: column; gap: 6px; }
+  #levelChoices { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+  #levelChoices button { padding: 7px 4px; border: 1px solid var(--line); border-radius: var(--radius); background: rgba(255, 255, 255, .08); font-size: 15px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; cursor: pointer; }
+  #levelChoices button:hover { background: rgba(255, 255, 255, .18); }
+  #levelChoices button.selected { background: rgba(255, 122, 26, .2); box-shadow: 0 0 0 1px var(--accent); }
+  #controls { display: flex; flex-direction: column; gap: 6px; }
+  #controlsList, #keysList { list-style: none; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 5px 14px; font-size: 14px; font-weight: 500; }
+  #controlsList li, #keysList li { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
+  #controlsList li span, #keysList li span { margin-left: 4px; }
+  #controlsList .wide, #keysList .wide { grid-column: 1 / -1; color: var(--muted); }
+  .keycap, #controlsList kbd, #keysList kbd { display: inline-grid; place-items: center; min-width: 24px; height: 24px; padding: 0 6px; border: 1px solid rgba(255, 255, 255, .35); border-bottom-width: 3px; border-radius: 5px; background: rgba(255, 255, 255, .1); font-size: 13px; font-weight: 800; line-height: 1; text-transform: none; }
+  #menuPanel.mode-course { gap: 8px; }
+  #menuPanel.mode-course #joinForm { gap: 8px; }
+  #menuPanel.mode-course :is(#customizeHead, #customizeTabs, #textChoices, #modeHead p) { display: none; }
+  #menuPanel.mode-course #modeHead h2 { font-size: 30px; }
+  #menuPanel.mode-course #customizePanels { display: flex; flex-direction: column; gap: 6px; padding-top: 0; min-height: 0; }
+  #menuPanel.mode-course #modelChoices { grid-template-columns: repeat(4, 1fr); gap: 6px; }
+  #menuPanel.mode-course #modelChoices button { padding: 7px 4px; font-size: 14px; letter-spacing: .02em; text-align: center; }
+  #menuPanel.mode-course #vehicleBlurb { font-size: 14px; }
+  #menuPanel.mode-course #vehicleBars { gap: 1px 16px; }
+  #menuPanel.mode-course .statRow { font-size: 12px; }
+  #menuPanel.mode-course .statRow span { flex-basis: 92px; }
+  #menuPanel.mode-course #colorChoices { grid-template-columns: repeat(12, 1fr); gap: 4px; }
+  #menuPanel.mode-course #colorChoices::after { display: none; }
+  #menuPanel.mode-course #colorChoices button { max-width: 28px; justify-self: center; }
+  #menuPanel.mode-course #mapChoices { gap: 6px; }
+  #menuPanel.mode-course .mapCard { flex-direction: row; align-items: center; justify-content: center; gap: 8px; padding: 5px 8px; font-size: 15px; letter-spacing: .04em; }
+  #menuPanel.mode-course .mapCard::before { width: 26px; height: 18px; flex: none; }
+  #courseStart button { min-height: 58px; font-size: 26px; }
   .modes button { min-height: 54px; padding: 8px 14px; font-size: 22px; }
   :is(.modes, #roomList) button:hover:not(:disabled) { background: rgba(255, 255, 255, .2); transform: scale(1.03); }
   #joinForm .modes .primary { border: 0; background: var(--accent); color: #111; }
@@ -364,12 +402,15 @@
     <div id="typingBody"><span id="typedText"></span><span id="currentWord"><span id="wordTyped"></span><span id="currentCharacter"></span><span id="wordRest"></span></span><span id="remainingText"></span></div>
   </div>
   <div id="arcadeSlots" hidden>
+    <div id="bonusBubble" hidden></div>
     <div id="healthBar" class="panel" hidden><i></i></div>
     <div id="bonusSlots"><span class="panel bonusSlot" hidden></span><span class="panel bonusSlot" hidden></span></div>
-    <div id="arcadeHelp">Maj utiliser · Maj+↓ arrière · E échanger</div>
   </div>
+  <div id="soloInfo" class="panel" hidden></div>
   <div id="banner"></div>
   <div id="toast"></div>
+  <div id="keysPanel" hidden></div>
+  <div id="coach" hidden></div>
 </div>
 <div id="confetti"></div>
 
@@ -403,10 +444,13 @@
         </div>
         <div id="customizePanels">
           <div id="skinChoices">
+            <div class="secHead only-course"><b>1</b>Véhicule</div>
             <div id="modelChoices" role="tabpanel" data-tab="model" aria-labelledby="tabModel"><div id="vehicleStats" hidden><div id="vehicleBlurb"></div><div id="vehicleBars"></div></div></div>
+            <div class="secHead only-course"><b>2</b>Couleur</div>
             <div id="colorChoices" role="tabpanel" data-tab="color" aria-labelledby="tabColor" hidden></div>
           </div>
           <div id="mapPicker">
+            <div class="secHead only-course"><b>3</b>Piste</div>
             <div id="mapChoices" role="tabpanel" data-tab="map" aria-labelledby="tabMap" hidden><button type="button" class="mapCard" data-map="foret">Forêt</button><button type="button" class="mapCard" data-map="ville">Ville</button><button type="button" class="mapCard" data-map="desert">Désert</button></div>
           </div>
           <div id="textChoices" role="tabpanel" data-tab="text" aria-labelledby="tabText" hidden>
@@ -419,18 +463,14 @@
         <button class="primary" value="new">Ouvrir une course</button>
         <button value="solo">Jouer en solo</button>
       </div>
-      <div id="arcadeLevel" class="only-course" role="group" aria-label="Difficulté des adversaires"><span class="label">Adversaires</span><button type="button" data-level="facile">Facile</button><button type="button" data-level="normal">Normal</button><button type="button" data-level="difficile">Difficile</button></div>
-      <details id="controls" class="only-course">
-        <summary>Commandes</summary>
-        <ul>
-          <li><kbd>Flèches</kbd> <kbd>ZQSD</kbd> conduire</li>
-          <li><kbd>Espace</kbd> frein à main</li>
-          <li><kbd>Maj</kbd> utiliser un bonus</li>
-          <li><kbd>Maj</kbd>+<kbd>↓</kbd> bonus vers l'arrière</li>
-          <li><kbd>E</kbd> échanger les bonus</li>
-          <li>Plaques orange : accélération</li>
-        </ul>
-      </details>
+      <div id="arcadeLevel" class="only-course" role="group" aria-label="Adversaires">
+        <div class="secHead"><b>4</b>Adversaires</div>
+        <div id="levelChoices"><button type="button" data-level="aucun" title="Contre-la-montre, seul en piste">Aucun</button><button type="button" data-level="facile">Facile</button><button type="button" data-level="normal">Normal</button><button type="button" data-level="difficile">Difficile</button></div>
+      </div>
+      <div id="controls" class="only-course">
+        <div class="secHead"><b>5</b>Commandes</div>
+        <ul id="controlsList"></ul>
+      </div>
       <div class="modes only-course" id="courseStart"><button class="primary" value="arcade">Démarrer la course</button></div>
       <div id="soloHint" class="hint" hidden></div>
       <div id="roomsTitle" class="label only-dactylo">Courses ouvertes</div>
@@ -2615,19 +2655,25 @@ function showSkinChoices() {
 
 const statLabels = [['vitesse', 'Vitesse'], ['acceleration', 'Accélération'], ['maniabilite', 'Maniabilité'], ['solidite', 'Solidité']];
 
-function showVehicleStats() {
+function showVehicleStats(model = skin.model) {
   const box = element('vehicleStats');
   let ratings = null;
-  try { ratings = typeof arcade !== 'undefined' && typeof arcade.vehicleRatings === 'function' ? arcade.vehicleRatings(skin.model) : null; } catch { ratings = null; }
+  try { ratings = typeof arcade !== 'undefined' && typeof arcade.vehicleRatings === 'function' ? arcade.vehicleRatings(model) : null; } catch { ratings = null; }
   box.hidden = !ratings;
   if (!ratings) return;
-  element('vehicleBlurb').textContent = carStyles[skin.model].blurb || '';
+  element('vehicleBlurb').textContent = `${carStyles[model].label} : ${carStyles[model].blurb || ''}`;
   element('vehicleBars').innerHTML = statLabels.map(([key, label]) => {
     const value = Math.max(0, Math.min(5, Number(ratings[key]) || 0));
     const segments = [0, 1, 2, 3, 4].map((i) => `<i style="--fill:${Math.round(Math.max(0, Math.min(1, value - i)) * 100)}%"></i>`).join('');
     return `<div class="statRow" role="img" aria-label="${label} : ${value} sur 5"><span>${label}</span><div class="statBar">${segments}</div></div>`;
   }).join('');
 }
+
+// Survol ou focus d'un véhicule : aperçu de ses barres ; la sortie revient au véhicule choisi.
+element('modelChoices').addEventListener('mouseover', (event) => showVehicleStats(event.target.closest('button[data-model]')?.dataset.model));
+element('modelChoices').addEventListener('focusin', (event) => showVehicleStats(event.target.closest('button[data-model]')?.dataset.model));
+element('modelChoices').addEventListener('mouseleave', () => showVehicleStats());
+element('modelChoices').addEventListener('focusout', () => showVehicleStats());
 
 function chooseSkin(choice) {
   Object.assign(skin, choice);
@@ -2729,6 +2775,18 @@ customizeTabs.addEventListener('keydown', (event) => {
 });
 
 
+// Touches de conduite, dessinées ; partagées par le menu Course et le panneau du compte à rebours (et le futur mode en ligne).
+const controlItems = [
+  [['↑'], 'Accélérer'], [['↓'], 'Freiner / reculer'],
+  [['←', '→'], 'Tourner'], [['Espace'], 'Dérapage'],
+  [['Maj'], 'Utiliser un bonus'], [['E'], 'Changer de bonus'],
+];
+function controlsMarkup() {
+  return controlItems.map(([keys, label]) => `<li>${keys.map((key) => `<kbd>${key}</kbd>`).join('')}<span>${label}</span></li>`).join('')
+    + '<li class="wide"><span style="margin:0">Plaques orange au sol = accélération · Flèches ou ZQSD</span></li>';
+}
+element('controlsList').innerHTML = controlsMarkup();
+
 // Navigation du menu : 'accueil' | 'dactylo' | 'course', mémorisée pour y revenir après rechargement ou fin de course.
 let menuMode = 'accueil';
 function setMenuMode(mode, { focus = true } = {}) {
@@ -2740,7 +2798,11 @@ function setMenuMode(mode, { focus = true } = {}) {
   panel.classList.add(`mode-${mode}`);
   element('modeTitle').textContent = mode === 'course' ? 'COURSE' : 'DACTYLO';
   element('modeTagline').textContent = mode === 'course' ? 'Pilotez au clavier, ramassez des bonus. 3 tours.' : "Mort subite en réseau : une faute de frappe, c'est la crevaison.";
-  if (mode === 'course' && customizeTabs.querySelector('[data-tab="text"]').getAttribute('aria-selected') === 'true') selectTab('model');
+  // Course : plus d'onglets, voiture / couleur / carte visibles ensemble ; Dactylo : l'onglet actif reprend la main.
+  const activeTab = customizeTabs.querySelector('[aria-selected="true"]').dataset.tab;
+  if (mode === 'course') {
+    for (const panel of document.querySelectorAll('#customizePanels [role="tabpanel"]')) panel.hidden = panel.dataset.tab === 'text';
+  } else selectTab(activeTab);
   if (focus) (mode === 'accueil' ? element('pilotName') : element('backButton')).focus();
 }
 for (const card of document.querySelectorAll('.modeCard')) {
@@ -2881,11 +2943,40 @@ const medals = ['🥇', '🥈', '🥉'];
 const arcadeBanner = { text: '', until: 0 };
 const arcadeLapLabel = (car) => `TOUR ${Math.min(car.lap, race.laps)}/${race.laps}`;
 
+// Contre-la-montre : chrono, record et écart ; le record est enregistré une seule fois, à l'arrivée.
+function soloHud(focus) {
+  const record = race.record;
+  const gap = race.lastGap === undefined ? '' : `<div><span>DERNIER TOUR</span><b class="${race.lastGap <= 0 ? 'gain' : 'loss'}">${formatGap(race.lastGap)}</b></div>`;
+  setHtmlIfChanged(element('soloInfo'), record
+    ? `<div><span>RECORD</span><b>${formatTime(record.total)}</b></div><div><span>RECORD TOUR</span><b>${formatTime(record.lap)}</b></div>${gap}`
+    : '<div><span>RECORD</span><b>—</b></div><div><span>Aucun temps pour cette piste</span></div>');
+  if (focus.finished && !race.recorded) {
+    race.recorded = true;
+    const total = !record || focus.finishTime < record.total;
+    const lap = focus.bestLap !== null && (!record || focus.bestLap < record.lap);
+    race.newRecord = total;
+    saveRecord({ total: total ? focus.finishTime : record.total, lap: lap || !record ? focus.bestLap : record.lap });
+  }
+}
+
+function soloResults(focus) {
+  const record = race.record;
+  element('resultTitle').innerHTML = race.newRecord ? '<span>NOUVEAU RECORD !</span>' : 'COURSE TERMINÉE';
+  const best = (value) => (value === null || value === undefined ? '—' : formatTime(value));
+  setHtmlIfChanged(element('resultRows'), `<tr><th></th><th>CE TOUR</th><th>RECORD</th></tr>
+    <tr class="player"><td>Temps total</td><td>${formatTime(focus.finishTime)}</td><td>${race.newRecord || !record ? best(focus.finishTime) : best(record.total)}</td></tr>
+    <tr><td>Meilleur tour</td><td>${best(focus.bestLap)}</td><td>${best(record && record.lap < focus.bestLap ? record.lap : focus.bestLap)}</td></tr>`);
+}
+
 function arcadeHud(focus) {
   const order = arcade.arcadeRanking(race);
   const hud = element('hud');
   hud.classList.add('arcade');
+  hud.classList.toggle('solo', Boolean(race.solo));
   hud.classList.remove('turbo', 'hit');
+  updateHelp(focus);
+  if (race.solo) soloHud(focus);
+  element('soloInfo').hidden = !race.solo;
   element('position').textContent = order.indexOf(focus) + 1;
   element('carCount').textContent = `/${race.cars.length}`;
   element('progress').textContent = arcadeLapLabel(focus);
@@ -2930,6 +3021,7 @@ function arcadeHud(focus) {
   if (element('results').hidden) return;
   element('debrief').hidden = true;
   element('resultHint').innerHTML = '<kbd>Entrée</kbd> — rejouer · <kbd>Échap</kbd> — retour au menu';
+  if (race.solo) return soloResults(focus);
   const place = order.indexOf(focus) + 1;
   element('resultTitle').innerHTML = place === 1 ? '<span>VICTOIRE</span>' : `${place}<span>e</span> PLACE`;
   setHtmlIfChanged(element('resultRows'), `<tr><th></th><th>PILOTE</th><th>TEMPS</th><th>MEILLEUR TOUR</th><th>ÉPAVES</th><th>COUPS</th></tr>${order.map((car, i) => `<tr class="${car.id === ownId ? 'player' : ''}"><td>${car.finished && medals[i] ? medals[i] : i + 1}</td><td>${colorDot(car)}${escapeHtml(car.name)}</td><td>${car.finished ? formatTime(car.finishTime) : '—'}</td><td>${car.bestLap === null ? '—' : formatTime(car.bestLap)}</td><td>${race.stats[car.id].wrecks}</td><td>${race.stats[car.id].hits}</td></tr>`).join('')}`);
@@ -2951,11 +3043,16 @@ function consumeArcadeEvents() {
     const subject = carNamed(event.id);
     switch (event.type) {
       case 'go':
+        element('keysPanel').hidden = true;
         Object.assign(arcadeBanner, { text: 'PARTEZ !', until: race.time + 1 });
         break;
       case 'lap':
         if (event.id !== ownId) break;
-        showToast(`TOUR ${event.lap} · ${formatTime(event.lapTime)}${event.best ? ' · MEILLEUR TOUR !' : ''}`, event.best ? 'gain' : 'turbo');
+        if (race.solo && race.record) {
+          const gap = event.lapTime - race.record.lap;
+          race.lastGap = gap;
+          showToast(`TOUR ${event.lap} · ${formatTime(event.lapTime)} · ${formatGap(gap)}`, gap <= 0 ? 'gain' : 'loss');
+        } else showToast(`TOUR ${event.lap} · ${formatTime(event.lapTime)}${event.best ? ' · MEILLEUR TOUR !' : ''}`, event.best ? 'gain' : 'turbo');
         if (event.lap === race.laps - 1) Object.assign(arcadeBanner, { text: 'DERNIER TOUR', until: race.time + 2 });
         playTone(event.best ? 988 : 660, 0.2);
         break;
@@ -3004,8 +3101,10 @@ function consumeArcadeEvents() {
         if (event.id !== ownId) break;
         showToast(`BONUS : ${bonusInfo[event.bonus][1].toUpperCase()}`, 'turbo');
         arcadeSounds.pickup();
+        bonusHint(own, event.bonus);
         break;
       case 'bonusUsed':
+        if (event.id === ownId && helpState.bubble.usable) helpState.bubble.until = 0;
         if (event.bonus === 'fusee' && subject && nearness(subject.x, subject.z) > 0) arcadeSounds.whoosh(0.8 * nearness(subject.x, subject.z));
         else if (event.bonus === 'reparation' && event.id === ownId) { showToast('RÉPARÉ !', 'gain'); playTone(784, 0.15); playTone(1047, 0.2, 0.1); }
         break;
@@ -3035,7 +3134,10 @@ function consumeArcadeEvents() {
         const pad = race.boostPads.find((candidate) => candidate.id === event.pad);
         if (!pad) break;
         flashEffect(pad.x, pad.z, 2.5, 0xffb030, 0.3);
-        if (event.id === ownId) arcadeSounds.whoosh(1.2);
+        if (event.id === ownId) {
+          arcadeSounds.whoosh(1.2);
+          if (helpState.hintsOn && !helpState.padShown) { helpState.padShown = true; showToast("Plaque d'accélération !", 'turbo'); }
+        }
         break;
       }
       case 'shockwave':
@@ -3049,7 +3151,8 @@ function consumeArcadeEvents() {
 
 function updateHud(focus) {
   if (race.arcade) return arcadeHud(focus);
-  element('hud').classList.remove('arcade');
+  element('hud').classList.remove('arcade', 'solo');
+  for (const id of ['soloInfo', 'keysPanel', 'coach', 'bonusBubble']) element(id).hidden = true;
   element('bestLap').hidden = true;
   element('arcadeSlots').hidden = true;
   element('gauge').querySelector('small').textContent = 'mots/min';
@@ -3647,7 +3750,7 @@ function enterRoom(requestedRoom) {
 
 let arcadeLevel = 'normal';
 try { arcadeLevel = localStorage.getItem('arcadeLevel') || arcadeLevel; } catch {}
-if (!['facile', 'normal', 'difficile'].includes(arcadeLevel)) arcadeLevel = 'normal';
+if (!['aucun', 'facile', 'normal', 'difficile'].includes(arcadeLevel)) arcadeLevel = 'normal';
 function showArcadeLevel() {
   for (const button of element('arcadeLevel').querySelectorAll('button')) markSelected(button, button.dataset.level === arcadeLevel);
 }
@@ -3661,6 +3764,53 @@ element('arcadeLevel').addEventListener('click', (event) => {
 });
 const arcadeBotNames = ['Léo Marchetti', 'Inès Duval', 'Tomás Ribeiro', 'Yuki Tanaka', 'Maëlle Girard', 'Karim Benali', 'Sofia Lindqvist', 'Hugo Delmas', 'Zoé Carpentier', 'Nils Andersen'];
 const shuffled = (list) => list.map((item) => [Math.random(), item]).sort((a, b) => a[0] - b[0]).map(([, item]) => item);
+
+// Records du contre-la-montre : meilleur temps total et meilleur tour, par piste et par véhicule.
+const recordKey = () => `${chosenMap}|${skin.model}`;
+function loadRecord() {
+  try { return JSON.parse(localStorage.getItem('arcadeRecords'))?.[recordKey()] || null; } catch { return null; }
+}
+function saveRecord(record) {
+  try {
+    const all = JSON.parse(localStorage.getItem('arcadeRecords')) || {};
+    all[recordKey()] = record;
+    localStorage.setItem('arcadeRecords', JSON.stringify(all));
+  } catch {}
+}
+const formatGap = (seconds) => `${seconds <= 0 ? '−' : '+'}${Math.abs(seconds).toFixed(2).replace('.', ',')} s`;
+
+// Aides aux commandes : le panneau du compte à rebours est permanent, les aides contextuelles servent aux 3 premières courses.
+const helpState = { hintsOn: false, accelSeen: false, pickupShown: false, swapShown: false, padShown: false, bubble: { text: '', until: 0, usable: false } };
+function startHelp() {
+  let runs = 0;
+  try { runs = Number(localStorage.getItem('arcadeRuns')) || 0; localStorage.setItem('arcadeRuns', runs + 1); } catch {}
+  Object.assign(helpState, { hintsOn: runs < 3, accelSeen: false, pickupShown: false, swapShown: false, padShown: false, bubble: { text: '', until: 0, usable: false } });
+  element('keysPanel').innerHTML = `<h3>Commandes</h3><ul id="keysList">${controlsMarkup()}</ul>`;
+}
+function bonusHint(own, bonus) {
+  if (!helpState.hintsOn) return;
+  if (!helpState.pickupShown) {
+    helpState.pickupShown = true;
+    Object.assign(helpState.bubble, { text: `Appuie sur MAJ pour utiliser : ${bonusInfo[bonus][1]}`, until: race.time + 3, usable: true });
+  } else if (own.bonuses.length >= 2 && !helpState.swapShown) {
+    helpState.swapShown = true;
+    Object.assign(helpState.bubble, { text: 'E pour changer de bonus', until: race.time + 3, usable: false });
+  }
+}
+function updateHelp(focus) {
+  const keys = element('keysPanel');
+  keys.hidden = !(race.countdown > 0);
+  const accelerating = driveKeys.has('ArrowUp') || driveKeys.has('KeyW');
+  if (accelerating) helpState.accelSeen = true;
+  const coach = element('coach');
+  const needAccel = helpState.hintsOn && race.countdown <= 0 && race.time > 2 && !helpState.accelSeen && !focus.finished;
+  coach.hidden = !needAccel;
+  if (needAccel && !coach.firstChild) coach.innerHTML = 'Maintiens <kbd>↑</kbd> pour accélérer';
+  const bubble = element('bonusBubble');
+  const shown = helpState.hintsOn && race.time < helpState.bubble.until && !focus.finished;
+  bubble.hidden = !shown;
+  if (shown) bubble.textContent = helpState.bubble.text;
+}
 
 // Course arcade : entièrement locale (aucun serveur). `race` devient la course d'arcade.js, marquée `arcade`,
 // avec des valeurs neutres pour les champs de frappe que lisent les vues (crevaison, série, distance).
@@ -3676,16 +3826,18 @@ function startArcade() {
   const colors = shuffled(skinColors.filter((color) => color !== skin.color));
   const neutral = { lane: 0, distance: 0, typed: 0, punctures: 0, penalty: 0, penaltySpan: 0, streak: 0, mistake: '' };
   const drivers = [{ id: 'player', name, color: skin.color, style: skin.model, model: skin.model, human: true, ...neutral }];
-  shuffled(arcadeBotNames).slice(0, 5).forEach((botName, i) => {
+  const solo = arcadeLevel === 'aucun';
+  if (!solo) shuffled(arcadeBotNames).slice(0, 5).forEach((botName, i) => {
     const style = styles[Math.floor(Math.random() * styles.length)];
     drivers.push({ id: `bot${i + 1}`, name: botName, color: colors[i], style, model: style, ...neutral });
   });
-  race = arcade.createArcadeRace({ track, drivers, laps: 3, trackWidth, seed: Math.floor(Math.random() * 2 ** 31), difficulty: arcadeLevel });
-  Object.assign(race, { arcade: true, startAt: 1, text: '', stats: Object.fromEntries(race.cars.map((car) => [car.id, { wrecks: 0, hits: 0 }])) });
+  race = arcade.createArcadeRace({ track, drivers, laps: 3, trackWidth, seed: Math.floor(Math.random() * 2 ** 31), difficulty: solo ? 'normal' : arcadeLevel });
+  Object.assign(race, { arcade: true, solo, record: solo ? loadRecord() : null, startAt: 1, text: '', stats: Object.fromEntries(race.cars.map((car) => [car.id, { wrecks: 0, hits: 0 }])) });
   ownId = 'player';
   carViews = race.cars.map(buildCarView);
   feedback = { level: 0, place: null, placeAt: 0 };
   Object.assign(arcadeBanner, { text: '', until: 0 });
+  startHelp();
   announcedSecond = null;
   element('confetti').innerHTML = '';
   element('toast').className = '';
@@ -3766,6 +3918,7 @@ addEventListener('keydown', (event) => {
     } else if (drivingCodes.has(event.code) && !event.ctrlKey && !event.metaKey) {
       event.preventDefault();
       driveKeys.add(event.code);
+      if (event.code === 'ArrowUp' || event.code === 'KeyW') helpState.accelSeen = true;
     }
     return;
   }
