@@ -2,6 +2,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const crypto = require('node:crypto');
 const { server, corpus: liveCorpus, drawRaceText, looksInhuman, replayKey, rooms, courseTick, getTrack } = require('./server');
 const { punctureDuration, normalizeKey, matchesKey, normalizeCustomText, customTextMin, customTextMax } = require('./typing');
 const arcade = require('./arcade');
@@ -20,7 +21,7 @@ async function loadSimulation() {
   vm.runInContext(await (await fetch(threeUrl)).text(), context);
   vm.runInContext(fs.readFileSync(path.join(__dirname, 'typing.js'), 'utf8'), context);
   vm.runInContext(fs.readFileSync(path.join(__dirname, 'track.js'), 'utf8'), context);
-  vm.runInContext(`${scripts[0]}; track = buildTrack(); globalThis.api = { buildTrack, buildSprint, trackWidth, createCar, stepRace, typeCharacter, pressKey, adoptRemoteCar };`, context);
+  vm.runInContext(`${scripts[0]}; track = buildTrack(); globalThis.api = { buildTrack, buildSprint, trackMaps, trackWidth, createCar, stepRace, typeCharacter, pressKey, adoptRemoteCar };`, context);
   simulation = context.api;
   return simulation;
 }
@@ -1292,7 +1293,10 @@ async function checkCourseOnline() {
 }
 
 // ---- Sprints (pistes ouvertes) ----
-const sprintMaps = ['foret', 'ville', 'desert'];
+const baseMaps = ['foret', 'ville', 'desert'], realMaps = ['turini', 'monaco', 'tichka', 'mulholland'];
+const sprintMaps = [...baseMaps, ...realMaps];
+const lengthRange = (map) => (baseMaps.includes(map) ? [2000, 2500] : [2000, 2800]);
+const timeRange = (map) => (baseMaps.includes(map) ? [45, 90] : [40, 100]);
 const sixDrivers = () => Object.keys(arcade.STYLES).slice(0, 6).map((style, i) => ({ id: `b${i}`, style }));
 
 async function checkSprintTracks() {
@@ -1304,7 +1308,7 @@ async function checkSprintTracks() {
     const { points, tangents, length } = track;
     assert.equal(trackWidth, 16);
     assert.deepEqual([track.closed, track.map], [false, map]);
-    assert(length >= 2000 && length <= 2500, `${map} : longueur ${length.toFixed(0)} m`);
+    assert(length >= lengthRange(map)[0] && length <= lengthRange(map)[1], `${map} : longueur ${length.toFixed(0)} m`);
     assert(Math.abs(length / (points.length - 1) - 3) < 0.1, `${map} : échantillonnage ~3 m`);
     const cum = [0];
     for (let i = 1; i < points.length; i++) cum.push(cum[i - 1] + Math.hypot(points[i].x - points[i - 1].x, points[i].z - points[i - 1].z));
@@ -1356,7 +1360,7 @@ async function checkSprintRace() {
     }
     const times = race.cars.map((car) => car.finishTime);
     assert(race.over && race.cars.every((car) => car.finished), `${map} : tous arrivent`);
-    assert(times.every((time) => time >= 45 && time <= 90), `${map} : temps d'arrivée ${times.map((time) => time.toFixed(1))}`);
+    assert(times.every((time) => time >= timeRange(map)[0] && time <= timeRange(map)[1]), `${map} : temps d'arrivée ${times.map((time) => time.toFixed(1))}`);
     assert.equal(types.lap, undefined, 'aucun événement lap en sprint');
     assert.equal(types.finish, 6, 'un événement finish par voiture');
     assert.equal(wrongWay, 0, `${map} : aucun contresens`);
@@ -1401,6 +1405,24 @@ async function checkSprintEnds() {
     drive(race, { throttle: 1, brake: 0, steer: 0, handbrake: false }, 4, () => {});
     assert(alongEnd(pushed, last) <= 0.01 && Math.abs(pushed.lateral) <= limit + 1e-6, `${map} : poussée au-delà de la fin`);
   }
+}
+
+// Les trois sprints de base sont strictement ceux d'avant les cartes réelles (empreinte des points, prise avant la modification), et trackMaps est le contrat de l'écran.
+async function checkSprintMapsContract() {
+  const { buildSprint, trackMaps } = await loadSimulation();
+  const digest = (map) => { const { points, length } = buildSprint(map); return [points.length, length.toFixed(3), crypto.createHash('sha1').update(points.map((p) => `${p.x.toFixed(3)},${p.z.toFixed(3)}`).join(';')).digest('hex').slice(0, 16)]; };
+  assert.deepEqual(digest('foret'), [755, '2261.673', '5b0d9841e5c1f72a']);
+  assert.deepEqual(digest('ville'), [779, '2335.343', 'b898c0831b5b93b6']);
+  assert.deepEqual(digest('desert'), [819, '2453.927', '191676c0177c2280']);
+  assert.deepEqual(trackMaps.map(({ id }) => id), sprintMaps);
+  for (const map of trackMaps) {
+    assert.deepEqual(Object.keys(map), ['id', 'label', 'style', 'kind', 'place', 'source']);
+    assert(['foret', 'ville', 'desert'].includes(map.style) && map.label);
+    assert.equal(map.kind, baseMaps.includes(map.id) ? 'base' : 'reel');
+    assert.equal(map.source !== null, map.kind === 'reel', 'attribution ODbL sur les seules cartes réelles');
+    if (map.kind === 'reel') assert(map.source.includes('OpenStreetMap') && map.source.includes('ODbL') && map.place);
+  }
+  assert.deepEqual(trackMaps.filter(({ kind }) => kind === 'reel').map(({ id, label, style }) => [id, label, style]), [['turini', 'Col de Turini', 'foret'], ['monaco', 'Monaco', 'ville'], ['tichka', "Tizi n'Tichka", 'desert'], ['mulholland', 'Mulholland Drive', 'ville']]);
 }
 
 // Le circuit se comporte exactement comme avant l'ajout des sprints : x, z, vitesse, progression, santé de 6 bots après 33 s, graine 7 (instantané pris avant la modification).
@@ -1462,6 +1484,37 @@ async function checkCourseSprintOnline() {
   assert(!rooms.has(ana.roomId));
 }
 
+// Cartes réelles : sprint seul. Hors sprint, le serveur ramène la carte sur son style de base ; en sprint, la course tourne sur la vraie piste.
+async function checkRealMapsOnline() {
+  const base = `http://localhost:${server.address().port}`;
+  const post = (route, body) => fetch(base + route, { method: 'POST', body: JSON.stringify(body) });
+  const get = async (route) => (await fetch(base + route)).json();
+  const ana = await openCourse(base, 'room=new&mode=course&name=Ana&model=buggy&map=monaco');
+  const state = async () => get(`/state?room=${ana.roomId}`);
+  assert.deepEqual([(await state()).map, (await state()).format], ['ville', 'circuit'], 'création en circuit : carte réelle ramenée sur son style');
+  assert.equal((await post('/settings', { token: ana.token, map: 'tichka' })).status, 204);
+  assert.equal((await state()).map, 'desert', 'circuit : carte réelle refusée, style de base');
+  assert.equal((await post('/settings', { token: ana.token, map: 'inconnue' })).status, 204);
+  assert.equal((await state()).map, 'desert', 'carte inconnue ignorée');
+  assert.equal((await post('/settings', { token: ana.token, format: 'sprint', map: 'monaco', opponents: 'normal' })).status, 204);
+  assert.deepEqual([(await state()).map, (await state()).format], ['monaco', 'sprint']);
+  assert.equal((await post('/start', { token: ana.token })).status, 204);
+  await pause(1200);
+  const after = await state();
+  assert.deepEqual([after.race.format, after.race.map, after.race.laps], ['sprint', 'monaco', 1]);
+  assert(ana.frames.length > 5 && ana.frames.every(({ snap }) => snap.cars.every((car) => Number.isFinite(car.x) && Number.isFinite(car.z))), 'instantanés sains');
+  const { buildSprint } = await loadSimulation();
+  const local = arcade.createArcadeRace({ track: buildSprint('monaco'), drivers: after.race.drivers, laps: 1, trackWidth: after.race.trackWidth, seed: after.race.seed, difficulty: after.race.difficulty });
+  const serverRace = rooms.get(ana.roomId).course.race;
+  assert.deepEqual([serverRace.closed, serverRace.startIndex, serverRace.finishIndex, serverRace.count], [false, local.startIndex, local.finishIndex, local.count], 'même piste réelle côté serveur et côté client');
+  rooms.get(ana.roomId).course.phase = 'over';
+  assert.equal((await post('/settings', { token: ana.token, format: 'circuit' })).status, 204);
+  assert.equal((await state()).map, 'ville', 'retour au circuit : style de base');
+  ana.leave();
+  await pause(300);
+  assert(!rooms.has(ana.roomId));
+}
+
 checkPunctureRule()
   .then(checkArcade)
   .then(checkArcadeCombat)
@@ -1488,9 +1541,11 @@ checkPunctureRule()
   .then(checkSprintTracks)
   .then(checkSprintRace)
   .then(checkSprintEnds)
+  .then(checkSprintMapsContract)
   .then(checkCircuitUnchanged)
   .then(checkSprintSnapshot)
   .then(checkCourseSprintOnline)
+  .then(checkRealMapsOnline)
   .then(() => {
     console.log('OK');
     process.exit(0);

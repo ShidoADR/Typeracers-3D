@@ -26,7 +26,11 @@ const regularityRatio = 0.05;
 const keyBackdateMs = 1000;
 const palette = [0xff3b1f, 0x2f7bff, 0x2fd67b, 0xffd21a, 0xb04dff, 0x19d3da, 0xff5fa2, 0xf2f2f2, 0xff8c1a, 0x8cff1a, 0x1a3cff, 0x8b5a2b];
 const carModels = ['rallye', 'coupe', 'pickup', 'buggy', 'f1', 'moto', 'trottinette', 'trex'];
-const mapNames = ['foret', 'ville', 'desert'];
+// Cartes : la liste vient de track.js (trackMaps). Une carte réelle (kind 'reel') n'existe qu'en sprint de course : partout ailleurs elle retombe sur son style de base.
+const trackMaps = vm.runInContext(`${fs.readFileSync(path.join(__dirname, 'track.js'), 'utf8')}\n;trackMaps`, vm.createContext({}));
+const mapNames = trackMaps.map(({ id }) => id);
+const realMapStyle = new Map(trackMaps.filter(({ kind }) => kind === 'reel').map(({ id, style }) => [id, style]));
+const fitMap = (room) => { if (realMapStyle.has(room.map) && !(room.mode === 'course' && room.format === 'sprint')) room.map = realMapStyle.get(room.map); };
 const textThemes = ['tous', 'poles', 'perso'];
 
 // Mode course : le serveur exécute arcade.js (course arcade) et diffuse des instantanés ; pas de frappe.
@@ -393,6 +397,7 @@ function removeCourseDriver(room, id) {
 function findOrCreateRoom(requested, map, theme, mode) {
   if (requested !== 'new' && requested !== 'solo') return rooms.get(requested);
   const room = { id: crypto.randomBytes(3).toString('hex'), mode: mode === 'course' ? 'course' : 'frappe', opponents: 'normal', format: 'circuit', laps: 3, course: null, solo: requested === 'solo', members: new Map(), race: null, botsEnabled: true, punctureSeconds: 2, punctureMode: 'fixe', textTheme: themeAvailable(theme) ? theme : 'tous', customText: '', map: mapNames.includes(map) ? map : 'foret' };
+  fitMap(room); // format circuit à la création : une carte réelle demandée retombe sur son style de base
   rooms.set(room.id, room);
   if (room.mode === 'course') getTrack().catch(() => {}); // chauffe le chargement de la piste ; l'échec se dit au lancement
   return room;
@@ -548,6 +553,7 @@ const server = http.createServer(async (request, response) => {
         if (courseFormats.includes(format)) player.room.format = format;
       }
       const { room } = player;
+      fitMap(room);
       if (room.mode === 'frappe' && room.solo && !room.race && canStartText(room)) startRace(room);
       else broadcast(room);
     }
