@@ -26,6 +26,8 @@ const regularityRatio = 0.05;
 const keyBackdateMs = 1000;
 const palette = [0xff3b1f, 0x2f7bff, 0x2fd67b, 0xffd21a, 0xb04dff, 0x19d3da, 0xff5fa2, 0xf2f2f2, 0xff8c1a, 0x8cff1a, 0x1a3cff, 0x8b5a2b];
 const carModels = ['rallye', 'coupe', 'pickup', 'buggy', 'f1', 'moto', 'trottinette', 'trex'];
+// BOT_MODELS=trex,moto : modèles des bots, dans l'ordre (essais de performance) ; sinon tirés au hasard
+const botModels = (process.env.BOT_MODELS || '').split(',').filter((model) => carModels.includes(model));
 // Cartes : la liste vient de track.js (trackMaps). Une carte réelle (kind 'reel') n'existe qu'en sprint de course : partout ailleurs elle retombe sur son style de base.
 const trackContext = vm.createContext({});
 const trackMaps = vm.runInContext(`${fs.readFileSync(path.join(__dirname, 'track.js'), 'utf8')}\n;trackMaps`, trackContext);
@@ -143,7 +145,7 @@ function createRace(room) {
   const humans = [...room.members.values()].map(({ id, name, color, model }) => ({ id, name, color, model, isBot: false }));
   const freeColors = palette.filter((color) => !humans.some((human) => human.color === color));
   const bots = botProfiles.slice(0, room.botsEnabled ? Math.max(0, minimumCars - humans.length) : 0).map((profile, i) => ({
-    ...profile, id: `bot-${profile.name}`, color: freeColors[i], model: pickRandom(carModels), isBot: true, keystrokeBudget: 0,
+    ...profile, id: `bot-${profile.name}`, color: freeColors[i], model: botModels.length ? botModels[i % botModels.length] : pickRandom(carModels), isBot: true, keystrokeBudget: 0,
   }));
   const drivers = [...humans, ...bots];
   const laneSpacing = drivers.length > 1 ? Math.min(3, 14 / (drivers.length - 1)) : 0;

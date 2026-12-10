@@ -2846,9 +2846,43 @@ function attachCarModel(template, color, mesh, body, glass, wheelNames) {
 }
 
 // Une créature animée : le squelette est cloné, l'animation de ralenti est posée (repère du siège du pilote), les autres sont prêtes à fondre.
+// Sphère englobante de toutes les poses des clips (repère du maillage), calculée une fois par modèle : la sphère de la pose de liaison
+// ne suit pas l'animation, d'où l'ancien `frustumCulled: false` qui faisait dessiner chaque créature dans chaque passe, même hors champ.
+const creatureSpheres = new WeakMap();
+function creatureSphere(template, clips) {
+  if (!creatureSpheres.has(template)) {
+    const probe = cloneSkinned(template);
+    const mixer = new THREE.AnimationMixer(probe);
+    const meshes = [];
+    probe.traverse((node) => { if (node.isSkinnedMesh) meshes.push(node); });
+    const box = new THREE.Box3();
+    for (const clip of clips) {
+      mixer.stopAllAction();
+      mixer.clipAction(clip).play();
+      for (let step = 0; step <= 24; step++) {
+        mixer.setTime((clip.duration * step) / 24);
+        probe.updateMatrixWorld(true);
+        for (const mesh of meshes) {
+          mesh.computeBoundingBox();
+          box.union(mesh.boundingBox);
+        }
+      }
+    }
+    const sphere = box.getBoundingSphere(new THREE.Sphere());
+    sphere.radius *= 1.2; // marge : le rugissement et les fondus ne sont pas échantillonnés image par image
+    creatureSpheres.set(template, sphere);
+  }
+  return creatureSpheres.get(template);
+}
+
 function attachCreature(template, clips, { saddle }, body) {
   const model = cloneSkinned(template);
-  model.traverse((node) => { if (node.isMesh) Object.assign(node, { castShadow: true, frustumCulled: false }); }); // la sphère englobante est celle de la pose de liaison
+  const sphere = creatureSphere(template, clips);
+  model.traverse((node) => {
+    if (!node.isMesh) return;
+    Object.assign(node, { castShadow: true, boundingSphere: sphere.clone() });
+    node.material.metalnessMap = null; // le métal du modèle est constant à 0 : la carte multipliait 0 par un texel, un échantillon de plus par pixel pour rien
+  });
   body.add(model);
   const mixer = new THREE.AnimationMixer(model);
   const actions = Object.fromEntries(clips.map((clip) => [clip.name, mixer.clipAction(clip)]));
@@ -5710,6 +5744,20 @@ if (devicePixelRatio >= 2) {
 }
 
 applyMap(chosenMap);
+
+// Chaque véhicule est dessiné une fois hors champ pendant le chargement : programmes (ombre, GTAO, rendu), textures et os sont prêts
+// avant le premier choix au menu ou le départ, au lieu de bloquer l'image où le véhicule apparaît. Les matériaux ne sont pas libérés : leurs programmes restent.
+function warmVehicles() {
+  const views = Object.keys(carStyles).map((model) => buildCarView(createCar({ lane: 0, color: skinColors[0], model }), 0));
+  for (const { mesh } of views) {
+    mesh.position.y = -1000;
+    mesh.traverse((node) => { node.frustumCulled = false; }); // sans cela, hors champ, rien ne serait dessiné ni compilé
+    scene.add(mesh);
+  }
+  composer.render();
+  for (const { mesh } of views) scene.remove(mesh);
+}
+warmVehicles();
 
 const clock = new THREE.Clock();
 let lastFocus = null;
