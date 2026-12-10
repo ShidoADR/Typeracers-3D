@@ -172,6 +172,8 @@
   #menu { flex-direction: row; align-items: stretch; justify-content: flex-start; gap: 0; background: none; text-align: left; }
   #menuPanel, #lobbyPanel { height: 100%; padding: clamp(14px, 3vh, 30px) clamp(20px, 2.2vw, 36px) clamp(10px, 2vh, 20px); background: var(--panel); backdrop-filter: blur(14px); border-right: 1px solid var(--line); font-weight: 500; }
   #menuPanel { display: flex; flex-direction: column; gap: clamp(8px, 2.2vh, 22px); width: clamp(440px, 38vw, 620px); }
+  #menuPanel { overflow-y: auto; }
+  #controls[open] ul { margin-top: 6px; gap: 2px 12px; font-size: 15px; }
   #menuHead h1 { font-size: clamp(44px, 7.5vh, 76px); }
   #menuHead p { margin-top: 2px; font-size: 18px; line-height: 1.3; }
   .label { font-size: 14px; font-weight: 700; letter-spacing: .18em; text-transform: uppercase; color: var(--muted); }
@@ -207,7 +209,6 @@
   .statRow span { flex: 0 0 96px; }
   .statBar { flex: 1; display: grid; grid-template-columns: repeat(5, 1fr); gap: 2px; }
   .statBar i { height: 8px; border-radius: 2px; background: rgba(255, 255, 255, .14); background-image: linear-gradient(90deg, var(--accent) var(--fill, 0%), transparent var(--fill, 0%)); }
-  #vehicleLegend { margin-top: 2px; font-size: 12px; line-height: 1.2; font-weight: 500; color: var(--muted); }
   #colorChoices { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px 8px; }
   #colorChoices::after { content: "Déjà prise dans la course ? Vous recevez la suivante."; grid-column: 1 / -1; font-size: 14px; font-weight: 500; color: var(--muted); }
   #colorChoices button { width: 100%; max-width: 40px; aspect-ratio: 1; padding: 0; border-radius: 50%; border: 2px solid rgba(255, 255, 255, .35); }
@@ -218,9 +219,26 @@
   [data-map="foret"] { --thumb: radial-gradient(circle at 80% 24%, #fff1c4 0 8%, transparent 9%), linear-gradient(180deg, transparent 52%, #1d4a2c 52%) , linear-gradient(180deg, #a9c9d8, #5f9a6e 60%); }
   [data-map="ville"] { --thumb: repeating-linear-gradient(90deg, #35425c 0 9px, #2a3550 9px 13px) bottom / 100% 62% no-repeat, linear-gradient(180deg, #8fa8cc, #cdd7e6); }
   [data-map="desert"] { --thumb: radial-gradient(ellipse at 30% 115%, #c9732f 0 45%, transparent 46%), radial-gradient(ellipse at 85% 125%, #a85a22 0 50%, transparent 51%), linear-gradient(180deg, #f0b46c, #f7d9a0); }
+  #menuPanel:not(.mode-accueil) .only-accueil, #menuPanel:not(.mode-dactylo) .only-dactylo, #menuPanel:not(.mode-course) .only-course, #menuPanel.mode-accueil .only-sub { display: none !important; }
+  #menuPanel:not(.mode-accueil) #menuHead { display: none; }
+  #menuPanel:not(.mode-course) #vehicleStats { display: none; }
+  #modeHead { display: flex; flex-direction: column; gap: 4px; }
+  #modeHead h2 { font-size: clamp(36px, 6vh, 56px); font-weight: 900; letter-spacing: .06em; line-height: 1; color: var(--accent); }
+  #modeHead p { font-size: 18px; line-height: 1.3; color: var(--muted); }
+  #modeCards { display: grid; grid-template-columns: 1fr 1fr; gap: var(--gap, 12px); }
+  .modeCard { display: flex; flex-direction: column; gap: 10px; padding: 22px 18px; min-height: 170px; text-align: left; border: 1px solid var(--line); border-radius: var(--radius); background: rgba(255, 255, 255, .08); color: #fff; cursor: pointer; transition: transform .15s, background .15s, border-color .15s; }
+  .modeCard:hover, .modeCard:focus-visible { background: rgba(255, 122, 26, .18); border-color: var(--accent); transform: translateY(-2px); }
+  .modeCard strong { font-size: 30px; font-weight: 900; letter-spacing: .1em; color: var(--accent); }
+  .modeCard span { font-size: 18px; font-weight: 500; line-height: 1.35; }
+  @media (max-width: 760px) { #modeCards { grid-template-columns: 1fr; } .modeCard { min-height: 0; } }
+  #controls { border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 14px; }
+  #controls summary { cursor: pointer; font-size: 14px; font-weight: 700; letter-spacing: .18em; text-transform: uppercase; color: var(--muted); }
+  #controls ul { list-style: none; margin-top: 8px; display: grid; grid-template-columns: 1fr 1fr; gap: 4px 16px; font-size: 16px; }
+  #controls kbd { padding: 1px 7px; border: 1px solid var(--line); border-radius: 4px; background: rgba(255, 255, 255, .08); font: inherit; font-weight: 700; }
   .modes { display: grid; grid-template-columns: 1.3fr 1fr; gap: var(--gap); }
   :is(.modes, #roomList) button { border: 1px solid var(--line); border-radius: var(--radius); background: rgba(255, 255, 255, .08); font-weight: 700; letter-spacing: .08em; text-transform: uppercase; cursor: pointer; transition: transform .15s, background .15s; }
-  .modes button[value="arcade"] { grid-column: 1 / -1; }
+  #courseStart { grid-template-columns: 1fr; }
+  #courseStart button { min-height: 64px; font-size: 26px; }
   .modes button { min-height: 54px; padding: 8px 14px; font-size: 22px; }
   :is(.modes, #roomList) button:hover:not(:disabled) { background: rgba(255, 255, 255, .2); transform: scale(1.03); }
   #joinForm .modes .primary { border: 0; background: var(--accent); color: #111; }
@@ -356,25 +374,36 @@
 <div id="confetti"></div>
 
 <div id="menu" class="overlay">
-  <div id="menuPanel">
+  <div id="menuPanel" class="mode-accueil">
     <header id="menuHead">
       <h1>RALLYE <span>NOVA</span></h1>
-      <p>Mort subite en réseau : une faute de frappe, c'est la crevaison.</p>
+      <p>Deux façons de courir. Choisissez la vôtre.</p>
     </header>
-    <form id="joinForm">
-      <label class="label" for="pilotName">Pseudo</label>
-      <input id="pilotName" maxlength="16" placeholder="Votre pseudo" autocomplete="off" autofocus required>
-      <div id="customize">
+    <form id="joinForm" novalidate>
+      <div id="modeHead" class="only-sub">
+        <button id="backButton" type="button" class="link">← Modes</button>
+        <h2 id="modeTitle"></h2>
+        <p id="modeTagline"></p>
+      </div>
+      <div id="pilotField" class="only-accueil">
+        <label class="label" for="pilotName">Pseudo</label>
+        <input id="pilotName" maxlength="16" placeholder="Votre pseudo" autocomplete="off" autofocus required>
+      </div>
+      <div id="modeCards" class="only-accueil">
+        <button type="button" class="modeCard" id="modeDactylo" data-mode="dactylo" aria-label="Mode Dactylo : tapez juste pour avancer, une faute, c'est la crevaison"><strong>DACTYLO</strong><span>Tapez juste pour avancer. Une faute, c'est la crevaison.</span></button>
+        <button type="button" class="modeCard" id="modeCourse" data-mode="course" aria-label="Mode Course : pilotez au clavier, ramassez des bonus, 3 tours"><strong>COURSE</strong><span>Pilotez au clavier, ramassez des bonus. 3 tours.</span></button>
+      </div>
+      <div id="customize" class="only-sub">
         <div id="customizeHead"><span id="customizeTitle" class="label">Personnaliser</span><span id="choiceSummary" aria-live="polite"></span></div>
         <div id="customizeTabs" role="tablist" aria-labelledby="customizeTitle">
           <button type="button" role="tab" id="tabModel" data-tab="model" aria-controls="modelChoices" aria-selected="true">Voiture</button>
           <button type="button" role="tab" id="tabColor" data-tab="color" aria-controls="colorChoices" aria-selected="false" tabindex="-1">Couleur</button>
           <button type="button" role="tab" id="tabMap" data-tab="map" aria-controls="mapChoices" aria-selected="false" tabindex="-1">Carte</button>
-          <button type="button" role="tab" id="tabText" data-tab="text" aria-controls="textChoices" aria-selected="false" tabindex="-1">Texte</button>
+          <button type="button" role="tab" id="tabText" class="only-dactylo" data-tab="text" aria-controls="textChoices" aria-selected="false" tabindex="-1">Texte</button>
         </div>
         <div id="customizePanels">
           <div id="skinChoices">
-            <div id="modelChoices" role="tabpanel" data-tab="model" aria-labelledby="tabModel"><div id="vehicleStats" hidden><div id="vehicleBlurb"></div><div id="vehicleBars"></div><div id="vehicleLegend">Caractéristiques en course arcade</div></div></div>
+            <div id="modelChoices" role="tabpanel" data-tab="model" aria-labelledby="tabModel"><div id="vehicleStats" hidden><div id="vehicleBlurb"></div><div id="vehicleBars"></div></div></div>
             <div id="colorChoices" role="tabpanel" data-tab="color" aria-labelledby="tabColor" hidden></div>
           </div>
           <div id="mapPicker">
@@ -386,18 +415,28 @@
           </div>
         </div>
       </div>
-      <div class="modes">
+      <div class="modes only-dactylo">
         <button class="primary" value="new">Ouvrir une course</button>
         <button value="solo">Jouer en solo</button>
-        <button value="arcade">Course arcade</button>
       </div>
-      <div id="arcadeLevel" role="group" aria-label="Difficulté des bots en arcade"><span class="label">Bots arcade</span><button type="button" data-level="facile">Facile</button><button type="button" data-level="normal">Normal</button><button type="button" data-level="difficile">Difficile</button></div>
-      <div class="hint">Arcade : flèches ou ZQSD · Espace frein à main · Maj bonus · Maj+↓ vers l'arrière · E échanger · plaques orange = accélération</div>
+      <div id="arcadeLevel" class="only-course" role="group" aria-label="Difficulté des adversaires"><span class="label">Adversaires</span><button type="button" data-level="facile">Facile</button><button type="button" data-level="normal">Normal</button><button type="button" data-level="difficile">Difficile</button></div>
+      <details id="controls" class="only-course">
+        <summary>Commandes</summary>
+        <ul>
+          <li><kbd>Flèches</kbd> <kbd>ZQSD</kbd> conduire</li>
+          <li><kbd>Espace</kbd> frein à main</li>
+          <li><kbd>Maj</kbd> utiliser un bonus</li>
+          <li><kbd>Maj</kbd>+<kbd>↓</kbd> bonus vers l'arrière</li>
+          <li><kbd>E</kbd> échanger les bonus</li>
+          <li>Plaques orange : accélération</li>
+        </ul>
+      </details>
+      <div class="modes only-course" id="courseStart"><button class="primary" value="arcade">Démarrer la course</button></div>
       <div id="soloHint" class="hint" hidden></div>
-      <div id="roomsTitle" class="label">Courses ouvertes</div>
-      <div id="roomList"></div>
+      <div id="roomsTitle" class="label only-dactylo">Courses ouvertes</div>
+      <div id="roomList" class="only-dactylo"></div>
     </form>
-    <button id="creditsButton" type="button" class="link">CRÉDITS</button>
+    <button id="creditsButton" type="button" class="link only-accueil">CRÉDITS</button>
   </div>
 </div>
 
@@ -2681,13 +2720,37 @@ customizeTabs.addEventListener('click', (event) => {
   if (tab) selectTab(tab.dataset.tab);
 });
 customizeTabs.addEventListener('keydown', (event) => {
-  const tabs = [...customizeTabs.children];
+  const tabs = [...customizeTabs.children].filter((tab) => tab.offsetParent);
   const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
   const target = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : step && (tabs.indexOf(document.activeElement) + step + tabs.length) % tabs.length;
   if (target === undefined) return;
   event.preventDefault();
   selectTab(tabs[target].dataset.tab, true);
 });
+
+
+// Navigation du menu : 'accueil' | 'dactylo' | 'course', mémorisée pour y revenir après rechargement ou fin de course.
+let menuMode = 'accueil';
+function setMenuMode(mode, { focus = true } = {}) {
+  if (!['accueil', 'dactylo', 'course'].includes(mode)) mode = 'accueil';
+  menuMode = mode;
+  try { localStorage.setItem('menuMode', mode); } catch {}
+  const panel = element('menuPanel');
+  panel.classList.remove('mode-accueil', 'mode-dactylo', 'mode-course');
+  panel.classList.add(`mode-${mode}`);
+  element('modeTitle').textContent = mode === 'course' ? 'COURSE' : 'DACTYLO';
+  element('modeTagline').textContent = mode === 'course' ? 'Pilotez au clavier, ramassez des bonus. 3 tours.' : "Mort subite en réseau : une faute de frappe, c'est la crevaison.";
+  if (mode === 'course' && customizeTabs.querySelector('[data-tab="text"]').getAttribute('aria-selected') === 'true') selectTab('model');
+  if (focus) (mode === 'accueil' ? element('pilotName') : element('backButton')).focus();
+}
+for (const card of document.querySelectorAll('.modeCard')) {
+  card.addEventListener('click', () => {
+    if (!element('pilotName').reportValidity()) return;
+    setMenuMode(card.dataset.mode);
+  });
+}
+element('backButton').addEventListener('click', () => setMenuMode('accueil'));
+try { setMenuMode(localStorage.getItem('menuMode') || 'accueil', { focus: false }); } catch { setMenuMode('accueil', { focus: false }); }
 
 const credits = element('credits');
 element('creditsButton').addEventListener('click', () => credits.showModal());
@@ -3648,7 +3711,13 @@ setInterval(refreshRooms, 2000);
 
 element('joinForm').addEventListener('submit', (event) => {
   event.preventDefault();
-  const choice = event.submitter ? event.submitter.value : 'new';
+  if (menuMode === 'accueil') return;
+  if (!element('pilotName').value.trim()) {
+    setMenuMode('accueil');
+    element('pilotName').reportValidity();
+    return;
+  }
+  const choice = event.submitter ? event.submitter.value : menuMode === 'course' ? 'arcade' : 'new';
   if (choice === 'arcade') startArcade();
   else enterRoom(choice);
 });
@@ -3685,6 +3754,10 @@ addEventListener('blur', () => driveKeys.clear());
 addEventListener('keydown', (event) => {
   resumeSound();
   if (!event.isTrusted) return;
+  if (event.code === 'Escape' && !element('menu').hidden && menuMode !== 'accueil' && !document.querySelector('dialog[open]')) {
+    if (!event.repeat) setMenuMode('accueil');
+    return;
+  }
   if (event.target.closest?.('input, textarea, select, [contenteditable]')) return;
   if (race.arcade) {
     if (event.code === 'Escape') return event.repeat ? undefined : pressEscape();
