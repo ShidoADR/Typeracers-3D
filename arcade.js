@@ -9,6 +9,8 @@
 // Étapes 2-3 : health (0-100), wrecked/wreckUntil (épave), ghostUntil (sans collision), bonuses (2 max),
 // boostUntil (nitro), padBoostUntil (plaque d'accélération), padReadyAt ({ [idPlaque]: s } prochain déclenchement), shieldUntil, hitAt/hitKind (dernier effet subi : 'fusee' | 'mine' | 'onde', pour l'animation).
 //
+// Rendu : après stepArcade / predictArcadeCar, chaque voiture porte rx, rz, rheading (pose interpolée entre l'avant-dernier et le dernier pas
+// physique, retard d'au plus un pas) et race.alpha ∈ [0,1) ; à afficher à la place de x/z/heading. wrongWay : contresens (événement 'wrongWay').
 // Course en ligne (le serveur fait foi) : le serveur exécute stepArcade et diffuse snapshotArcade(race, événements) à ~20 Hz ;
 // le client garde une course locale (même piste, mêmes pilotes : createArcadeRace) qu'il remet à jour par applyArcadeSnapshot
 // (course « miroir » : rendu seul, ne pas la faire avancer par stepArcade ; race.events y contient les événements de l'instantané).
@@ -24,6 +26,13 @@ const arcade = (() => {
   // ---- Réglages (tout se calibre ici) ----
   const STEP = 1 / 120;            // pas fixe de la physique, en s
   const MAX_FRAME = 0.1;           // un dt plus grand est tronqué
+  // Contresens : voir updateWrongWay
+  const WW_SPEED = 3;              // m/s : vitesse minimale pour juger le cap
+  const WW_DOT_ON = -0.3;          // avant·tangente sous lequel on roule à contresens
+  const WW_DOT_OFF = 0.3;          // au-dessus duquel on est dans le bon sens
+  const WW_ON_TIME = 0.7;          // s cumulées à contresens avant l'alerte
+  const WW_OFF_TIME = 0.4;         // s consécutives dans le bon sens avant de lever l'alerte
+  const WW_BACK = 15;              // m de recul depuis le maximum récent qui déclenchent l'alerte
   const COUNTDOWN = 3;             // s avant le départ
   const DEFAULT_LAPS = 3;
   const DEFAULT_TRACK_WIDTH = 16;
@@ -251,11 +260,13 @@ const arcade = (() => {
         health: MAX_HEALTH, wrecked: false, wreckUntil: 0, ghostUntil: 0, carCooldown: 0,
         bonuses: [], boostUntil: 0, padBoostUntil: 0, padReadyAt: {}, shieldUntil: 0, pickReadyAt: 0, hitAt: -Infinity, hitKind: null,
         fireHeld: false, swapHeld: false, pending: { fire: false, back: false, swap: false },
+        wrongWay: false, ww: { bad: 0, good: 0, pos: 0, peak: 0, last: 0 },
       };
+      car.px = car.rx = car.x; car.pz = car.rz = car.z; car.pheading = car.rheading = car.heading;
       locate(race, car);
       car.cum = car.trackIndex > count / 2 ? car.trackIndex - count : car.trackIndex;
       car.progress = car.cum;
-      car.prevIndex = car.trackIndex;
+      car.prevIndex = car.ww.last = car.trackIndex;
       if (!driver.human) {
         const skill = rng();
         car.bot = {
@@ -783,12 +794,46 @@ const arcade = (() => {
     return car.bot ? botInput(race, car) : (inputs && inputs[car.id]) || idle();
   }
 
+  // Contresens avec hystérésis (course et prédiction). Le sens de marche est celui de la vitesse : en marche arrière, il est inversé.
+  // Recul : position le long de la piste (indices dépliés, indépendante de trackProgress) comparée à son maximum récent,
+  // remis à la position courante à la levée de l'alerte.
+  function updateWrongWay(race, car) {
+    const w = car.ww, n = race.count;
+    let d = car.trackIndex - w.last;
+    if (d > n / 2) d -= n; else if (d < -n / 2) d += n;
+    w.last = car.trackIndex; w.pos += d; w.peak = Math.max(w.peak, w.pos);
+    const set = (on) => { if (car.wrongWay !== on) { car.wrongWay = on; emit(race, { type: 'wrongWay', id: car.id, on }); } };
+    if (!race.started || car.wrecked || car.finished) { w.bad = w.good = 0; w.peak = w.pos; set(false); return; }
+    const t = race.track.tangents[car.trackIndex];
+    const dot = (Math.sin(car.heading) * t.x + Math.cos(car.heading) * t.z) * (car.speed < -WW_SPEED ? -1 : 1);
+    const hdgBad = Math.abs(car.speed) > WW_SPEED && dot < WW_DOT_ON;
+    w.bad = hdgBad ? w.bad + STEP : Math.max(0, w.bad - STEP);
+    if (!car.wrongWay) {
+      if (w.bad >= WW_ON_TIME || (w.peak - w.pos) * race.spacing > WW_BACK) { w.good = 0; set(true); }
+      return;
+    }
+    w.good = dot > WW_DOT_OFF ? w.good + STEP : 0;
+    if (w.good >= WW_OFF_TIME) { w.bad = w.good = 0; w.peak = w.pos; set(false); }
+  }
+
+  // Pose de rendu : interpolée entre la pose d'avant le dernier pas (px…) et la pose courante ; cap par le plus court chemin (rheading reste proche de heading, sans être replié).
+  function setRenderPose(race, cars) {
+    const alpha = race.over ? 1 : Math.min(race.acc / STEP, 0.999999);
+    race.alpha = alpha;
+    const a = race.started ? alpha : 1;
+    for (const c of cars) {
+      c.rx = c.px + (c.x - c.px) * a; c.rz = c.pz + (c.z - c.pz) * a;
+      c.rheading = c.heading - wrapAngle(c.heading - c.pheading) * (1 - a); // numériquement proche de heading : pas de saut de 2π pour le rendu
+    }
+  }
+
   function substep(race, inputs) {
     tickClock(race);
     respawnDue(race);
     for (const car of race.cars) {
       car.wallCooldown = Math.max(0, car.wallCooldown - STEP);
       car.carCooldown = Math.max(0, car.carCooldown - STEP);
+      car.px = car.x; car.pz = car.z; car.pheading = car.heading; // après respawnDue : pas d'interpolation à travers une réapparition
       const input = carInput(race, car, inputs);
       car.lastInput = input;
       integrate(race, car, input);
@@ -807,7 +852,7 @@ const arcade = (() => {
       updateMines(race);
       updateProjectiles(race);
     }
-    for (const car of race.cars) trackProgress(race, car);
+    for (const car of race.cars) { trackProgress(race, car); updateWrongWay(race, car); }
     const done = race.cars.every((c) => c.finished)
       || (race.humanFinishAt !== null && race.time - race.humanFinishAt >= BOT_GRACE);
     if (done) { race.over = true; emit(race, { type: 'over' }); }
@@ -819,7 +864,7 @@ const arcade = (() => {
   // race.events est vidé puis rempli : { type: 'go' | 'wallHit' | 'lap' | 'finish' | 'over'
   //   | 'carHit' {a,b,intensity} | 'damage' {id,amount,source,by} | 'wrecked' {id} | 'respawn' {id}
   //   | 'pickup' {id,bonus,crate} | 'bonusUsed' {id,bonus,back} | 'projectileHit' {id,owner,kind,projectile,x,z,blocked}
-  //   | 'mineHit' {id,owner,x,z,blocked} | 'shockwave' {id,x,z,radius} | 'shieldBlock' {id} | 'boost' {id} | 'boostPad' {id,pad}, time, ... }.
+  //   | 'mineHit' {id,owner,x,z,blocked} | 'shockwave' {id,x,z,radius} | 'shieldBlock' {id} | 'boost' {id} | 'boostPad' {id,pad} | 'wrongWay' {id,on}, time, ... }.
   function stepArcade(race, inputs, dt) {
     race.events = [];
     if (race.over) return race;
@@ -831,6 +876,7 @@ const arcade = (() => {
     }
     race.acc += clamp(dt, 0, MAX_FRAME);
     while (race.acc >= STEP && !race.over) { race.acc -= STEP; substep(race, inputs); }
+    setRenderPose(race, race.cars);
     return race;
   }
 
@@ -848,10 +894,13 @@ const arcade = (() => {
       tickClock(race);
       if (car.wrecked && race.time >= car.wreckUntil) respawn(race, car);
       car.wallCooldown = Math.max(0, car.wallCooldown - STEP);
+      car.px = car.x; car.pz = car.z; car.pheading = car.heading;
       car.lastInput = carInput(race, car, { [id]: input });
       integrate(race, car, car.lastInput);
       if (race.started) collectPads(race, [car]);
+      updateWrongWay(race, car);
     }
+    setRenderPose(race, [car]);
     race.events = kept;
     return car;
   }
@@ -871,7 +920,7 @@ const arcade = (() => {
         ghostUntil: round(c.ghostUntil, 3), boostUntil: round(c.boostUntil, 3), padBoostUntil: round(c.padBoostUntil, 3), padReadyAt: padReady(c),
         shieldUntil: round(c.shieldUntil, 3), hitAt: Number.isFinite(c.hitAt) ? round(c.hitAt, 3) : null, hitKind: c.hitKind,
         lap: c.lap, lapsDone: c.lapsDone, progress: round(c.progress, 2), bestLap: c.bestLap === null ? null : round(c.bestLap, 3),
-        lapTimes: c.lapTimes.map((t) => round(t, 3)), finished: c.finished, finishTime: round(c.finishTime, 3), bonuses: [...c.bonuses],
+        wrongWay: c.wrongWay, lapTimes: c.lapTimes.map((t) => round(t, 3)), finished: c.finished, finishTime: round(c.finishTime, 3), bonuses: [...c.bonuses],
       })),
       pickups: race.pickups.map((k) => (k.active ? 1 : 0)),
       mines: race.mines.map((m) => ({ id: m.id, x: round(m.x, 2), z: round(m.z, 2), owner: m.owner, armedAt: round(m.armedAt, 3), expiresAt: round(m.expiresAt, 3) })),
@@ -896,6 +945,7 @@ const arcade = (() => {
       Object.assign(car, state, { hitAt: hitAt === null ? -Infinity : hitAt });
       car.cum = car.progress; car.prevIndex = car.trackIndex;
       locate(race, car);
+      car.px = car.rx = car.x; car.pz = car.rz = car.z; car.pheading = car.rheading = car.heading; // saut : pas d'interpolation
     }
     race.pickups.forEach((k, i) => { k.active = Boolean(snap.pickups[i]); });
     race.mines = snap.mines.map((m) => ({ ...m }));

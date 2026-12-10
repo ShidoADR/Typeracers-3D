@@ -511,6 +511,13 @@ const server = http.createServer(async (request, response) => {
       }
     } else if (allowed) startRace(room);
     response.writeHead(allowed ? 204 : 409).end();
+  } else if (request.method === 'POST' && url.pathname === '/lobby') {
+    // Retour au salon : l'hôte, course finie, efface la course (phase 'lobby') pour changer les réglages avant de relancer.
+    const player = players.get((await readJson(request)).token);
+    const room = player?.room;
+    const allowed = Boolean(player) && room.mode === 'course' && player.id === hostId(room) && room.course?.phase === 'over';
+    if (allowed) { room.course = null; broadcast(room); }
+    response.writeHead(allowed ? 204 : 409).end();
   } else if (request.method === 'POST' && url.pathname === '/settings') {
     const { token, botsEnabled, punctureSeconds, punctureMode, map, textTheme, customText, opponents, laps } = await readJson(request);
     const player = players.get(token);

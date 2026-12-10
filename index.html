@@ -296,7 +296,12 @@
   #courseLaunch, #resultRestart { padding: 12px 16px; border: 0; border-radius: var(--radius); background: var(--accent); color: #111; font-size: 26px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; cursor: pointer; }
   #courseLaunch:hover, #resultRestart:hover { background: #ff9648; }
   #courseHint { text-align: center; font-size: 18px; }
-  #resultRestart { margin-top: 16px; }
+  #resultButtons { display: flex; gap: 12px; margin-top: 16px; }
+  #resultLobby { padding: 12px 16px; border: 1px solid var(--line); border-radius: var(--radius); background: rgba(255, 255, 255, .12); color: #fff; font-size: 26px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; cursor: pointer; }
+  #resultLobby:hover { background: rgba(255, 255, 255, .22); }
+  #wrongWay { position: absolute; left: 50%; top: 38%; transform: translateX(-50%); display: flex; align-items: center; gap: 18px; padding: 8px 34px 8px 22px; border-radius: 10px; background: rgba(210, 25, 25, .92); color: #fff; font-size: clamp(40px, 8vh, 80px); font-weight: 900; letter-spacing: 6px; text-shadow: 0 3px 12px rgba(0, 0, 0, .5); box-shadow: 0 0 40px rgba(255, 40, 40, .6); animation: wrongBlink .7s steps(2, jump-none) infinite; pointer-events: none; }
+  #wrongWay svg { width: 1.1em; height: 1.1em; flex: none; }
+  @keyframes wrongBlink { 50% { opacity: .35; } }
   .modes button { min-height: 54px; padding: 8px 14px; font-size: 22px; }
   .modes button:hover:not(:disabled), :is(#roomList, #courseRoomList) button:hover:not(:disabled) { background: rgba(255, 255, 255, .2); transform: scale(1.03); }
   #joinForm .modes .primary { border: 0; background: var(--accent); color: #111; }
@@ -427,6 +432,7 @@
     <div id="bonusSlots"><span class="panel bonusSlot" hidden></span><span class="panel bonusSlot" hidden></span></div>
   </div>
   <div id="soloInfo" class="panel" hidden></div>
+  <div id="wrongWay" hidden><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M14 40V20a10 10 0 0 1 20 0v6" fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round"/><path d="M24 24l10 12 10-12z" fill="currentColor"/></svg><span>CONTRESENS !</span></div>
   <div id="banner"></div>
   <div id="toast"></div>
   <div id="keysPanel" hidden></div>
@@ -574,7 +580,7 @@
     <aside id="debrief" aria-label="Ton bilan"></aside>
   </div>
   <div id="resultHint" class="hint"><kbd>Échap</kbd> — retour au menu</div>
-  <button id="resultRestart" type="button" hidden>Relancer la course</button>
+  <div id="resultButtons"><button id="resultRestart" type="button" hidden>Relancer</button><button id="resultLobby" type="button" hidden>Retour au salon</button></div>
 </div>
 
 <div id="mirrorFrame" hidden></div>
@@ -2617,6 +2623,20 @@ const online = {
   seq: 0, sentJson: '', sentAt: 0, fireCount: 0, swapCount: 0, fireBack: false, lastInput: null, names: {},
 };
 const interpDelay = 100;
+// Pose de rendu (arcade.js : rx, rz, rheading, interpolée entre les deux derniers pas fixes) : le temps du rendu elle remplace x/z/heading
+// des voitures de la course solo, puis l'état de simulation est remis en tête de l'image suivante. En ligne, la correction s'applique directement dans updateOnline.
+let swappedPose = [];
+function restorePose() {
+  for (const saved of swappedPose) Object.assign(saved.car, { x: saved.x, z: saved.z, heading: saved.heading });
+  swappedPose = [];
+}
+function applyRenderPose() {
+  for (const car of race.cars) {
+    if (car.rx === undefined) continue;
+    swappedPose.push({ car, x: car.x, z: car.z, heading: car.heading });
+    Object.assign(car, { x: car.rx, z: car.rz, heading: car.rheading ?? car.heading });
+  }
+}
 let lobbyPlayers = [];
 let hostId = null;
 let botsEnabled = true;
@@ -2999,6 +3019,10 @@ function arcadeHud(focus) {
   hud.classList.toggle('solo', Boolean(race.solo));
   hud.classList.remove('turbo', 'hit');
   updateHelp(focus);
+  const wrong = focus === ownCar() && Boolean(focus.wrongWay) && !focus.finished && race.countdown <= 0;
+  element('wrongWay').hidden = !wrong;
+  if (wrong && !helpState.wrongWay) { playTone(330, 0.18, 0, 0.12); playTone(247, 0.25, 0.2, 0.12); }
+  helpState.wrongWay = wrong;
   if (race.solo) soloHud(focus);
   element('soloInfo').hidden = !race.solo;
   element('position').textContent = order.indexOf(focus) + 1;
@@ -3046,6 +3070,7 @@ function arcadeHud(focus) {
   element('debrief').hidden = true;
   const host = ownId === hostId;
   element('resultRestart').hidden = !(race.online && host);
+  element('resultLobby').hidden = !(race.online && host);
   element('resultHint').innerHTML = race.online
     ? (host ? '<kbd>Entrée</kbd> — relancer · ' : 'En attente de l\'hôte · ') + '<kbd>Échap</kbd> — quitter le salon'
     : '<kbd>Entrée</kbd> — rejouer · <kbd>Échap</kbd> — retour au menu';
@@ -3183,7 +3208,7 @@ function consumeArcadeEvents() {
 function updateHud(focus) {
   if (race.arcade) return arcadeHud(focus);
   element('hud').classList.remove('arcade', 'solo');
-  for (const id of ['soloInfo', 'keysPanel', 'coach', 'bonusBubble']) element(id).hidden = true;
+  for (const id of ['soloInfo', 'keysPanel', 'coach', 'bonusBubble', 'wrongWay']) element(id).hidden = true;
   element('bestLap').hidden = true;
   element('arcadeSlots').hidden = true;
   element('gauge').querySelector('small').textContent = 'mots/min';
@@ -3798,8 +3823,23 @@ function applyCourse(data) {
     for (const player of data.players) online.names[player.id] = player.name;
     Object.assign(online, { roomId: data.roomId, opponents: data.opponents, laps: data.laps, maxPlayers: data.maxPlayers, phase: data.phase, map: data.map });
     if (data.phase !== 'racing' && !race.arcade) applyMap(data.map);
+    if (data.phase === 'lobby' && race.online) returnToLobby(data);
     if (data.phase === 'racing' && data.race && data.race.raceId !== online.raceId) startOnlineRace(data);
   } else if (data.kind === 'frame' && data.raceId === online.raceId) receiveFrame(data);
+}
+
+// Retour au salon après une course : vues, effets et course miroir libérés, l'écran de salon reprend la main.
+function returnToLobby(data) {
+  for (const view of carViews) removeCarView(view);
+  clearArcadeFx();
+  carViews = [];
+  race = { text: '', startAt: 0, countdown: Infinity, time: 0, cars: [] };
+  Object.assign(online, { pred: null, latest: null, snaps: [], pending: [], predActive: false });
+  driveKeys.clear();
+  element('results').hidden = true;
+  element('wrongWay').hidden = true;
+  element('confetti').innerHTML = '';
+  applyMap(data.map);
 }
 
 function startOnlineRace(data) {
@@ -3910,7 +3950,7 @@ function updateOnline(dt) {
     arcade.predictArcadeCar(online.pred, ownId, online.lastInput || {}, dt);
     const k = Math.exp(-10 * dt);
     online.corr.x *= k; online.corr.z *= k; online.corr.h *= k;
-    Object.assign(own, { x: mine.x + online.corr.x, z: mine.z + online.corr.z, heading: mine.heading + online.corr.h, speed: mine.speed, lateralSpeed: mine.lateralSpeed, steer: mine.steer });
+    Object.assign(own, { x: (mine.rx ?? mine.x) + online.corr.x, z: (mine.rz ?? mine.z) + online.corr.z, heading: (mine.rheading ?? mine.heading) + online.corr.h, speed: mine.speed, lateralSpeed: mine.lateralSpeed, steer: mine.steer });
   }
   sendDrive();
 }
@@ -3942,6 +3982,10 @@ element('courseHost').addEventListener('click', (event) => {
 });
 element('courseLaunch').addEventListener('click', (event) => {
   post('/start', { token: ownToken });
+  event.currentTarget.blur();
+});
+element('resultLobby').addEventListener('click', (event) => {
+  post('/lobby', { token: ownToken });
   event.currentTarget.blur();
 });
 element('resultRestart').addEventListener('click', (event) => {
@@ -4218,14 +4262,23 @@ applyMap(chosenMap);
 const clock = new THREE.Clock();
 let lastFocus = null;
 
-renderer.setAnimationLoop(() => {
-  const rawDt = clock.getDelta();
+// dt tiré de l'horodatage de l'image (requestAnimationFrame) et non de l'heure d'entrée du callback : celle-ci varie de plusieurs ms selon la charge,
+// et ce bruit se retrouvait dans l'avance de la simulation (pose de rendu interpolée), donc dans le mouvement à l'écran.
+let lastFrameStamp = null;
+renderer.setAnimationLoop((stamp) => {
+  clock.getDelta();
+  const rawDt = lastFrameStamp === null || !(stamp > lastFrameStamp) ? 1 / 60 : (stamp - lastFrameStamp) / 1000;
+  lastFrameStamp = stamp;
   const dt = Math.min(rawDt, 0.05);
   watchFrameRate(rawDt, clock.elapsedTime);
+  restorePose();
   const raceExists = race.startAt > 0;
   if (race.arcade) {
     if (race.online) updateOnline(dt);
-    else arcade.stepArcade(race, { [ownId]: arcade.arcadeInputFromKeys(driveKeys) }, dt);
+    else {
+      arcade.stepArcade(race, { [ownId]: arcade.arcadeInputFromKeys(driveKeys) }, dt);
+      applyRenderPose();
+    }
     consumeArcadeEvents();
     syncArcadeFx(dt);
   } else if (raceExists) stepRace(race, Date.now() + clockOffset, dt, ownId);

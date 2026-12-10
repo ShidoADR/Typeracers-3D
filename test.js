@@ -1022,6 +1022,123 @@ async function checkPredictArcadeCar() {
   assert.equal(predicted.events.length, 0, 'la prédiction ne produit aucun événement');
 }
 
+async function checkArcadeRenderPose() {
+  const { buildTrack, trackWidth } = await loadSimulation();
+  const track = buildTrack();
+  const make = () => arcade.createArcadeRace({ track, trackWidth, drivers: [{ id: 'me', human: true, style: 'rallye' }], seed: 3 });
+  const full = { throttle: 1, brake: 0, steer: 0, handbrake: false };
+  const std = (values) => { const mean = values.reduce((a, b) => a + b, 0) / values.length; return Math.sqrt(values.reduce((a, b) => a + (b - mean) ** 2, 0) / values.length); };
+  // Lissage : vitesse apparente (déplacement / dt) de la pose brute x/z contre la pose de rendu rx/rz, sur 300 images à dt irrégulier.
+  for (const [a, b, max] of [[0.015, 0.018, 0.3], [0.016, 0.017, 0.3]]) {
+    const race = arcade.createArcadeRace({ track, trackWidth, drivers: [{ id: 'me', style: 'rallye' }], seed: 3 }); // un bot : il suit la piste
+    const car = race.cars[0];
+    assert.deepEqual([car.rx, car.rz, car.rheading], [car.x, car.z, car.heading], 'sur la grille, pose de rendu = position');
+    for (let i = 0; i < 60 * 8; i++) arcade.stepArcade(race, { me: full }, 1 / 60);
+    assert(car.speed > 20, `voiture lancée (${car.speed})`);
+    let last = { x: car.x, z: car.z, rx: car.rx, rz: car.rz };
+    const raw = [], smooth = [];
+    for (let i = 0; i < 300; i++) {
+      const dt = i % 2 ? b : a;
+      arcade.stepArcade(race, { me: full }, dt);
+      assert(race.alpha >= 0 && race.alpha < 1, `alpha dans [0,1) (${race.alpha})`);
+      raw.push(Math.hypot(car.x - last.x, car.z - last.z) / dt); smooth.push(Math.hypot(car.rx - last.rx, car.rz - last.rz) / dt); // vitesses apparentes, m/s
+      last = { x: car.x, z: car.z, rx: car.rx, rz: car.rz };
+    }
+    const jump = (v) => std(v.slice(1).map((x, i) => x - v[i])); // variation d'une image à l'autre : insensible à l'accélération lente
+    const ratio = jump(smooth) / jump(raw);
+    console.log(`pose interpolée (dt ${a * 1000}/${b * 1000} ms, ${car.speed.toFixed(0)} m/s) : écart-type de la variation image à image de la vitesse apparente ${jump(raw).toFixed(2)} m/s (x/z) contre ${jump(smooth).toFixed(2)} m/s (rx/rz), rapport ${ratio.toFixed(3)}`);
+    assert(ratio < max, `rendu nettement plus régulier (rapport ${ratio})`);
+  }
+  // Cap autour de ±π : jamais d'interpolation par zéro
+  const turn = make();
+  const tc = turn.cars[0];
+  for (let i = 0; i < 60 * 4; i++) arcade.stepArcade(turn, { me: full }, 1 / 60);
+  tc.heading = Math.PI - 0.02;
+  let crossed = false;
+  for (let i = 0; i < 60; i++) {
+    arcade.stepArcade(turn, { me: { ...full, throttle: 0.2, steer: -1 } }, 1 / 60);
+    crossed ||= tc.heading > Math.PI || tc.heading < 0;
+    assert(Math.abs(tc.rheading - tc.heading) < 0.2, `rheading ${tc.rheading} proche de heading ${tc.heading}`);
+  }
+  assert(crossed, 'le scénario franchit ±π');
+  // Réapparition : pas d'interpolation à travers le saut
+  const wreck = make();
+  const wc = wreck.cars[0];
+  for (let i = 0; i < 60 * 4; i++) arcade.stepArcade(wreck, { me: { ...full, throttle: 0 } }, 1 / 60);
+  const t = track.tangents[wc.trackIndex];
+  const c0 = track.points[wc.trackIndex]; wc.x = c0.x + -t.z * 5; wc.z = c0.z + t.x * 5; wc.speed = 0; wc.wrecked = true; wc.wreckUntil = wreck.time + 0.05;
+  const from = { x: wc.x, z: wc.z };
+  let jumped = false;
+  for (let i = 0; i < 20 && !jumped; i++) {
+    arcade.stepArcade(wreck, { me: { ...full, throttle: 0 } }, 1 / 60);
+    if (wreck.events.some((e) => e.type === 'respawn')) {
+      jumped = true;
+      assert(Math.hypot(wc.x - from.x, wc.z - from.z) > 3.5, 'la voiture a bien sauté');
+      assert(Math.hypot(wc.rx - wc.x, wc.rz - wc.z) < 0.05, 'rendu à la nouvelle position, pas entre les deux');
+    }
+  }
+  assert(jumped, 'réapparition vue');
+  // Prédiction : mêmes poses de rendu que la course réelle
+  const real = make(), predicted = make();
+  for (let i = 0; i < 60 * 6; i++) {
+    const dt = i % 2 ? 0.018 : 0.015;
+    arcade.stepArcade(real, { me: full }, dt);
+    arcade.predictArcadeCar(predicted, 'me', full, dt);
+    for (const key of ['rx', 'rz', 'rheading']) assert(Math.abs(real.cars[0][key] - predicted.cars[0][key]) < 1e-9 && Number.isFinite(predicted.cars[0][key]), `prédiction : ${key}`);
+  }
+  assert.equal(predicted.alpha, real.alpha);
+  // Instantané : pose de rendu = position
+  const mirror = make();
+  arcade.applyArcadeSnapshot(mirror, JSON.parse(JSON.stringify(arcade.snapshotArcade(real))));
+  const mc = mirror.cars[0];
+  assert.deepEqual([mc.rx, mc.rz, mc.rheading], [mc.x, mc.z, mc.heading]);
+}
+
+async function checkWrongWay() {
+  const { buildTrack, trackWidth } = await loadSimulation();
+  const track = buildTrack();
+  const drivers = [{ id: 'me', human: true, style: 'rallye' }, ...['coupe', 'pickup', 'buggy', 'f1', 'moto'].map((style, i) => ({ id: `b${i}`, style }))];
+  const full = { throttle: 1, brake: 0, steer: 0, handbrake: false };
+  // Course de 6 : personne à contresens au départ, ni les bots en course normale
+  const race = arcade.createArcadeRace({ track, trackWidth, drivers, seed: 11, laps: 2 });
+  const alerts = [];
+  for (let i = 0; i < 60 * 200 && !race.over; i++) {
+    arcade.stepArcade(race, { me: full }, 1 / 60);
+    alerts.push(...race.events.filter((e) => e.type === 'wrongWay'));
+    if (!race.started) assert(race.cars.every((c) => !c.wrongWay), 'pas de contresens pendant le compte à rebours');
+  }
+  assert(race.cars.some((c) => c.finished), 'la course a avancé');
+  assert.deepEqual(alerts.filter((e) => e.id.startsWith('b')), [], 'aucun bot à contresens');
+  // Voiture lancée à l'envers : alerte en moins d'une seconde, levée après demi-tour
+  const solo = arcade.createArcadeRace({ track, trackWidth, drivers: [drivers[0]], seed: 2 });
+  const car = solo.cars[0];
+  for (let i = 0; i < 60 * 3.5; i++) arcade.stepArcade(solo, { me: full }, 1 / 60);
+  car.heading += Math.PI; car.speed = 20; car.lateralSpeed = 0;
+  let onAt = null;
+  const events = [];
+  for (let i = 0; i < 60 && onAt === null; i++) {
+    arcade.stepArcade(solo, { me: full }, 1 / 60);
+    events.push(...solo.events.filter((e) => e.type === 'wrongWay'));
+    if (car.wrongWay) onAt = (i + 1) / 60;
+  }
+  assert(onAt !== null && onAt < 1, `contresens détecté en moins d'une seconde (${onAt})`);
+  assert.deepEqual(events.map(({ id, on }) => ({ id, on })), [{ id: 'me', on: true }]);
+  const snap = JSON.parse(JSON.stringify(arcade.snapshotArcade(solo)));
+  assert.equal(snap.cars[0].wrongWay, true, 'l’instantané porte wrongWay');
+  const mirror = arcade.createArcadeRace({ track, trackWidth, drivers: [drivers[0]], seed: 2 });
+  arcade.applyArcadeSnapshot(mirror, snap);
+  assert.equal(mirror.cars[0].wrongWay, true, 'et le miroir le relit');
+  car.heading -= Math.PI;
+  let offAt = null;
+  for (let i = 0; i < 60 && offAt === null; i++) {
+    arcade.stepArcade(solo, { me: full }, 1 / 60);
+    events.push(...solo.events.filter((e) => e.type === 'wrongWay'));
+    if (!car.wrongWay) offAt = (i + 1) / 60;
+  }
+  assert(offAt !== null && offAt < 1, `contresens levé après demi-tour (${offAt})`);
+  assert.deepEqual(events.map((e) => e.on), [true, false]);
+}
+
 async function checkCourseOnline() {
   const base = `http://localhost:${server.address().port}`;
   const post = (route, body) => fetch(base + route, { method: 'POST', body: JSON.stringify(body) });
@@ -1134,11 +1251,39 @@ async function checkCourseOnline() {
   assert.equal(ana.frames.at(-1).raceId, lobby.raceId);
   assert.equal(ana.frames.at(-1).snap.cars.length, 6);
 
+  // Retour au salon : hôte seul, course finie seulement ; la course est effacée, les réglages rouvrent, /start relance
+  assert.equal((await post('/lobby', { token: ana.token })).status, 409, 'pas de retour au salon pendant la course');
+  const liveRace = room.course.race;
+  liveRace.over = true;
+  courseTick(Date.now() + 100);
+  await pause(150);
+  assert.equal((await get(`/state?room=${ana.roomId}`)).phase, 'over');
+  const peer = await openCourse(base, `room=${ana.roomId}&name=Cid&model=coupe`);
+  assert.equal((await post('/lobby', { token: peer.token })).status, 409, 'seul l’hôte revient au salon');
+  assert.equal((await post('/lobby', { token: 'inconnu' })).status, 409);
+  assert.equal((await post('/lobby', { token: ana.token })).status, 204);
+  await pause(150);
+  lobby = await get(`/state?room=${ana.roomId}`);
+  assert.deepEqual([lobby.phase, lobby.race, lobby.raceId], ['lobby', null, 0], 'course effacée côté salon');
+  assert(ana.lobby.kind === 'lobby' && ana.lobby.phase === 'lobby' && peer.lobby.phase === 'lobby', 'message lobby diffusé à tous');
+  assert.equal((await post('/lobby', { token: ana.token })).status, 409, 'déjà au salon');
+  assert.equal((await post('/settings', { token: ana.token, laps: 1, map: 'foret', opponents: 'aucun' })).status, 204);
+  lobby = await get(`/state?room=${ana.roomId}`);
+  assert.deepEqual([lobby.phase, lobby.laps, lobby.map, lobby.opponents], ['lobby', 1, 'foret', 'aucun'], 'réglages acceptés au salon');
+  assert.equal((await post('/start', { token: ana.token })).status, 204, 'relance depuis le salon');
+  lobby = await get(`/state?room=${ana.roomId}`);
+  assert.deepEqual([lobby.phase, lobby.race.laps, lobby.race.drivers.length], ['racing', 1, 2]);
+  // Si l'hôte part, le suivant hérite
+  ana.leave();
+  await pause(300);
+  assert.equal((await get(`/state?room=${ana.roomId}`)).hostId, peer.id, 'l’hôte suivant hérite');
+
   // 9e joueur refusé, salon vide supprimé
   const others = [];
   for (let i = 0; i < 7; i++) others.push(await openCourse(base, `room=${ana.roomId}&name=P${i}`));
   assert.equal((await openCourse(base, `room=${ana.roomId}&name=Trop`)).status, 503, '8 humains au plus');
   others.forEach((other) => other.leave());
+  peer.leave();
   ana.leave();
   frappe.leave();
   await pause(300);
@@ -1166,6 +1311,8 @@ checkPunctureRule()
   .then(checkCourseTrack)
   .then(checkArcadeSnapshot)
   .then(checkPredictArcadeCar)
+  .then(checkArcadeRenderPose)
+  .then(checkWrongWay)
   .then(checkCourseOnline)
   .then(() => {
     console.log('OK');
