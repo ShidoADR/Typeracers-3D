@@ -34,6 +34,7 @@ const maxCoursePlayers = 8;
 const courseCars = 6;                              // voitures au départ, bots compris
 const courseOpponents = ['aucun', 'facile', 'normal', 'difficile'];
 const courseLapChoices = [1, 2, 3, 5];
+const courseFormats = ['circuit', 'sprint'];
 const courseBotNames = ['Vega', 'Orion', 'Lynx', 'Atlas', 'Nova'];
 const courseStepMs = 1000 / 60;                    // cadence de la boucle de simulation
 const courseCatchUpMs = 250;                       // rattrapage borné : un blocage plus long ralentit la course au lieu de la téléporter
@@ -120,6 +121,7 @@ function openRooms() {
     host: room.members.get(hostId(room)).name,
     players: room.members.size,
     mode: room.mode,
+    format: room.format,
     maxPlayers: capacityOf(room),
     full: room.members.size >= capacityOf(room),
     racing: room.mode === 'course' ? !canStartCourse(room) : Boolean(room.race) && !canStartRace(room),
@@ -237,16 +239,21 @@ function recordKeys(player, report) {
 // ---- Mode course ----
 
 // La piste est celle du jeu : track.js (partagé avec index.html) exécuté avec le three local, sans réseau.
-let trackPromise;
-async function loadTrack() {
+// Sans argument : le circuit ; avec une carte : le sprint de cette carte. Une promesse par piste, gardée en cache.
+const trackPromises = new Map();
+async function loadTrack(map) {
   const THREE = await import(pathToFileURL(path.join(__dirname, 'vendor/three/build/three.module.js')));
   const script = fs.readFileSync(path.join(__dirname, 'track.js'), 'utf8');
   const context = vm.createContext({ THREE });
-  const { points, tangents, length, trackWidth } = vm.runInContext(`${script}\n;({ ...buildTrack(), trackWidth })`, context);
+  context.mapName = map;
+  const { points, tangents, length, closed, trackWidth } = vm.runInContext(`${script}\n;({ ...(mapName ? buildSprint(mapName) : buildTrack()), trackWidth })`, context);
   const plain = ({ x, z }) => ({ x, z });
-  return { track: { points: points.map(plain), tangents: tangents.map(plain), length }, trackWidth };
+  return { track: { points: points.map(plain), tangents: tangents.map(plain), length, closed, ...(map ? { map } : {}) }, trackWidth };
 }
-const getTrack = () => (trackPromise ??= loadTrack().catch((error) => { trackPromise = null; throw error; }));
+function getTrack(map) {
+  if (!trackPromises.has(map)) trackPromises.set(map, loadTrack(map).catch((error) => { trackPromises.delete(map); throw error; }));
+  return trackPromises.get(map);
+}
 
 const membersOf = (room) => [...room.members.values()];
 
@@ -260,12 +267,13 @@ function courseLobby(room) {
   const { course } = room;
   return {
     mode: 'course', kind: 'lobby', serverTime: Date.now(), roomId: room.id, solo: room.solo, hostId: hostId(room),
-    map: room.map, opponents: room.opponents, laps: room.laps, maxPlayers: maxCoursePlayers,
+    map: room.map, format: room.format, opponents: room.opponents, laps: room.laps, maxPlayers: maxCoursePlayers,
     players: membersOf(room).map(({ id, name, color, model }) => ({ id, name, color, model })),
     phase: course ? course.phase : 'lobby',   // 'lobby' | 'racing' | 'over'
     raceId: course ? course.raceId : 0,
-    // De quoi recréer la course à l'identique côté client : createArcadeRace({ track, drivers, laps, trackWidth, seed, difficulty }).
-    race: course ? { raceId: course.raceId, seed: course.seed, laps: course.race.laps, trackWidth: course.race.trackWidth, difficulty: course.difficulty, drivers: course.drivers } : null,
+    // De quoi recréer la course à l'identique côté client : createArcadeRace({ track, drivers, laps, trackWidth, seed, difficulty }),
+    // avec buildTrack() si format = 'circuit', buildSprint(map) si format = 'sprint' (laps vaut alors 1).
+    race: course ? { raceId: course.raceId, format: course.format, map: course.map, seed: course.seed, laps: course.race.laps, trackWidth: course.race.trackWidth, difficulty: course.difficulty, drivers: course.drivers } : null,
   };
 }
 
@@ -279,7 +287,7 @@ function startCourse(room, track, trackWidth, now = Date.now()) {
   const difficulty = room.opponents === 'aucun' ? 'normal' : room.opponents;
   const seed = crypto.randomInt(1, 0xffffffff);
   const race = arcade.createArcadeRace({ track, drivers, laps: room.laps, trackWidth, seed, difficulty });
-  room.course = { raceId: ++courseCounter, race, drivers, seed, difficulty, phase: 'racing', startedAt: now, lastAt: now, nextFrameAt: now, events: [] };
+  room.course = { raceId: ++courseCounter, race, drivers, seed, difficulty, format: track.closed ? 'circuit' : 'sprint', map: track.map ?? room.map, phase: 'racing', startedAt: now, lastAt: now, nextFrameAt: now, events: [] };
   for (const player of room.members.values()) player.drive = { seq: -1, input: {}, at: 0, fireCount: 0, swapCount: 0, fireQueue: [], swapQueue: 0 };
   broadcast(room);
 }
@@ -384,7 +392,7 @@ function removeCourseDriver(room, id) {
 
 function findOrCreateRoom(requested, map, theme, mode) {
   if (requested !== 'new' && requested !== 'solo') return rooms.get(requested);
-  const room = { id: crypto.randomBytes(3).toString('hex'), mode: mode === 'course' ? 'course' : 'frappe', opponents: 'normal', laps: 3, course: null, solo: requested === 'solo', members: new Map(), race: null, botsEnabled: true, punctureSeconds: 2, punctureMode: 'fixe', textTheme: themeAvailable(theme) ? theme : 'tous', customText: '', map: mapNames.includes(map) ? map : 'foret' };
+  const room = { id: crypto.randomBytes(3).toString('hex'), mode: mode === 'course' ? 'course' : 'frappe', opponents: 'normal', format: 'circuit', laps: 3, course: null, solo: requested === 'solo', members: new Map(), race: null, botsEnabled: true, punctureSeconds: 2, punctureMode: 'fixe', textTheme: themeAvailable(theme) ? theme : 'tous', customText: '', map: mapNames.includes(map) ? map : 'foret' };
   rooms.set(room.id, room);
   if (room.mode === 'course') getTrack().catch(() => {}); // chauffe le chargement de la piste ; l'échec se dit au lancement
   return room;
@@ -503,7 +511,7 @@ const server = http.createServer(async (request, response) => {
     const allowed = Boolean(player) && player.id === hostId(room) && (isCourse ? canStartCourse(room) : canStartRace(room) && canStartText(room));
     if (allowed && isCourse) {
       try {
-        const { track, trackWidth } = await getTrack();
+        const { track, trackWidth } = await getTrack(room.format === 'sprint' ? room.map : undefined);
         if (!room.members.has(player.id) || !canStartCourse(room)) return response.writeHead(409).end();
         startCourse(room, track, trackWidth);
       } catch {
@@ -519,7 +527,7 @@ const server = http.createServer(async (request, response) => {
     if (allowed) { room.course = null; broadcast(room); }
     response.writeHead(allowed ? 204 : 409).end();
   } else if (request.method === 'POST' && url.pathname === '/settings') {
-    const { token, botsEnabled, punctureSeconds, punctureMode, map, textTheme, customText, opponents, laps } = await readJson(request);
+    const { token, botsEnabled, punctureSeconds, punctureMode, map, textTheme, customText, opponents, laps, format } = await readJson(request);
     const player = players.get(token);
     const allowed = Boolean(player) && player.id === hostId(player.room);
     const custom = customText === undefined ? undefined : normalizeCustomText(customText);
@@ -537,6 +545,7 @@ const server = http.createServer(async (request, response) => {
       if (player.room.mode === 'course') {
         if (courseOpponents.includes(opponents)) player.room.opponents = opponents;
         if (courseLapChoices.includes(laps)) player.room.laps = laps;
+        if (courseFormats.includes(format)) player.room.format = format;
       }
       const { room } = player;
       if (room.mode === 'frappe' && room.solo && !room.race && canStartText(room)) startRace(room);

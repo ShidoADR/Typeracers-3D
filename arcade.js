@@ -39,6 +39,9 @@ const arcade = (() => {
   const BOT_GRACE = 15;            // s après l'arrivée du premier humain avant de clore la course
   const SEARCH_RADIUS = 24;        // échantillons testés de part et d'autre du dernier index
   const START_SETBACK = 3;         // échantillons derrière la ligne (comme placeOnTrack)
+  const OPEN_LINE_MARGIN = 60;     // sprint : m entre l'extrémité du tracé et la ligne (départ : place de la grille ; arrivée : dégagement pour freiner)
+  const PICKUP_EDGE = 80;          // sprint : m sans caisse ni plaque après la ligne de départ et avant celle d'arrivée
+  const LAP_REFERENCE = 2474;      // m : longueur du circuit, pour garder la même densité de caisses et de plaques par mètre sur un sprint
   const GRID_ROW_GAP = 9;          // m entre rangées
   const GRID_SIDE = 3.2;           // m de décalage latéral de la quinconce
   const GRID_STAGGER = 4;          // m de recul de la file de droite
@@ -193,14 +196,23 @@ const arcade = (() => {
     };
   }
 
+  // Indice d'échantillon ramené sur la piste : bouclé sur un circuit, borné aux extrémités sur un sprint.
+  const wrapIdx = (race, i) => (race.closed ? ((i % race.count) + race.count) % race.count : clamp(i, 0, race.count - 1));
+  // Écart signé d'indices de `from` vers `to` (le plus court sens sur un circuit, simple différence sur un sprint).
+  function idxDelta(race, from, to) {
+    let d = to - from;
+    if (race.closed) { if (d > race.count / 2) d -= race.count; else if (d < -race.count / 2) d += race.count; }
+    return d;
+  }
+
   // Position / tangente interpolées à une position fractionnaire d'échantillon.
   function pointAt(race, position) {
     const { points, tangents } = race.track;
-    const n = race.count;
     const i = Math.floor(position);
     const b = position - i;
-    const p0 = points[((i % n) + n) % n], p1 = points[(((i + 1) % n) + n) % n];
-    const t0 = tangents[((i % n) + n) % n], t1 = tangents[(((i + 1) % n) + n) % n];
+    const i0 = wrapIdx(race, i), i1 = wrapIdx(race, i + 1);
+    const p0 = points[i0], p1 = points[i1];
+    const t0 = tangents[i0], t1 = tangents[i1];
     let tx = t0.x + (t1.x - t0.x) * b, tz = t0.z + (t1.z - t0.z) * b;
     const len = Math.hypot(tx, tz) || 1;
     tx /= len; tz /= len;
@@ -209,20 +221,21 @@ const arcade = (() => {
 
   // Courbure (1/m) par échantillon : angle entre tangentes à ±3 échantillons.
   function curvatureTable(track, spacing) {
-    const n = track.points.length;
+    const n = track.points.length, closed = track.closed !== false;
     return track.points.map((_, i) => {
-      const a = track.tangents[(i + n - 3) % n], b = track.tangents[(i + 3) % n];
-      return Math.abs(wrapAngle(Math.atan2(b.x, b.z) - Math.atan2(a.x, a.z))) / (6 * spacing);
+      const ia = closed ? (i + n - 3) % n : Math.max(0, i - 3), ib = closed ? (i + 3) % n : Math.min(n - 1, i + 3);
+      const a = track.tangents[ia], b = track.tangents[ib];
+      return Math.abs(wrapAngle(Math.atan2(b.x, b.z) - Math.atan2(a.x, a.z))) / ((closed ? 6 : ib - ia) * spacing);
     });
   }
 
   // Recherche locale du plus proche échantillon, puis décalage latéral signé (+ vers la droite de la piste).
   function locate(race, car) {
     const { points } = race.track;
-    const n = race.count;
     let best = car.trackIndex, bestD = Infinity;
     for (let k = -SEARCH_RADIUS; k <= SEARCH_RADIUS; k++) {
-      const i = (((car.trackIndex + k) % n) + n) % n;
+      if (!race.closed && (car.trackIndex + k < 0 || car.trackIndex + k >= race.count)) continue;
+      const i = wrapIdx(race, car.trackIndex + k);
       const dx = car.x - points[i].x, dz = car.z - points[i].z;
       const d = dx * dx + dz * dz;
       if (d < bestD) { bestD = d; best = i; }
@@ -236,12 +249,16 @@ const arcade = (() => {
     const level = DIFFICULTIES[difficulty];
     if (!level) throw new Error(`difficulté inconnue : ${difficulty}`);
     const count = track.points.length;
-    const spacing = track.length / count;
+    const closed = track.closed !== false;
+    const spacing = track.length / (closed ? count : count - 1);
+    if (!closed) laps = 1; // un sprint n'a qu'un passage
+    // Sprint : ligne de départ et d'arrivée à OPEN_LINE_MARGIN m des extrémités (grille derrière la première, dégagement derrière la seconde). Circuit : la ligne est l'échantillon 0.
+    const startIndex = closed ? 0 : Math.round(OPEN_LINE_MARGIN / spacing), finishIndex = closed ? 0 : count - 1 - Math.round(OPEN_LINE_MARGIN / spacing);
     const rng = makeRng(seed);
     const rand = makeRng((seed ^ 0x9E3779B9) >>> 0); // flux séparé : tirages des bonus, bots, tête-à-queue
     const race = {
       rand, nextId: 1, pickups: [], mines: [], projectiles: [],
-      track, count, spacing, laps, trackWidth, curvature: curvatureTable(track, spacing),
+      track, count, spacing, laps, trackWidth, closed, startIndex, finishIndex, curvature: curvatureTable(track, spacing),
       clock: 0, time: 0, countdown: COUNTDOWN, started: false, over: false, acc: 0,
       events: [], cars: [], humanFinishAt: null,
     };
@@ -249,12 +266,12 @@ const arcade = (() => {
       const style = STYLES[driver.style] ? driver.style : DEFAULT_STYLE;
       const row = Math.floor(i / 2), side = i % 2 === 0 ? -1 : 1;
       const back = START_SETBACK * spacing + 6 + row * GRID_ROW_GAP + (side > 0 ? GRID_STAGGER : 0);
-      const p = pointAt(race, -back / spacing);
+      const p = pointAt(race, startIndex - back / spacing);
       const car = {
         ...driver, style,
         x: p.x + -p.tz * side * GRID_SIDE, z: p.z + p.tx * side * GRID_SIDE,
         heading: Math.atan2(p.tx, p.tz), speed: 0, lateralSpeed: 0, steer: 0,
-        trackIndex: ((Math.round(-back / spacing) % count) + count) % count,
+        trackIndex: wrapIdx(race, Math.round(startIndex - back / spacing)),
         lateral: 0, lapsDone: 0, lap: 1, cum: 0, progress: 0, lapStart: 0, lapTimes: [], bestLap: null,
         finished: false, finishTime: 0, wallImpact: 0, wallCooldown: 0, lastInput: idle(),
         health: MAX_HEALTH, wrecked: false, wreckUntil: 0, ghostUntil: 0, carCooldown: 0,
@@ -264,7 +281,7 @@ const arcade = (() => {
       };
       car.px = car.rx = car.x; car.pz = car.rz = car.z; car.pheading = car.rheading = car.heading;
       locate(race, car);
-      car.cum = car.trackIndex > count / 2 ? car.trackIndex - count : car.trackIndex;
+      car.cum = closed ? (car.trackIndex > count / 2 ? car.trackIndex - count : car.trackIndex) : car.trackIndex - startIndex;
       car.progress = car.cum;
       car.prevIndex = car.ww.last = car.trackIndex;
       if (!driver.human) {
@@ -280,8 +297,11 @@ const arcade = (() => {
       race.cars.push(car);
     });
     // Caisses : PICKUP_ROWS rangées de 3 par tour, décalées d'un demi-intervalle (loin de la grille).
-    for (let r = 0; r < PICKUP_ROWS; r++) {
-      const i = Math.floor(count * (r + 0.5) / PICKUP_ROWS), t = track.tangents[i], c = track.points[i];
+    // Sprint : même densité par mètre, réparties entre PICKUP_EDGE m après la ligne de départ et PICKUP_EDGE m avant l'arrivée.
+    const [lo, hi] = closed ? [0, count] : [startIndex + Math.ceil(PICKUP_EDGE / spacing), finishIndex - Math.ceil(PICKUP_EDGE / spacing)];
+    const rows = closed ? PICKUP_ROWS : Math.max(1, Math.round(PICKUP_ROWS * (hi - lo) * spacing / LAP_REFERENCE));
+    for (let r = 0; r < rows; r++) {
+      const i = lo + Math.floor((hi - lo) * (r + 0.5) / rows), t = track.tangents[i], c = track.points[i];
       for (let k = -1; k <= 1; k++) {
         const off = k * PICKUP_SPREAD * trackWidth;
         race.pickups.push({ id: race.pickups.length, row: r, index: i, x: c.x + -t.z * off, z: c.z + t.x * off, active: true, respawnAt: 0 });
@@ -296,16 +316,19 @@ const arcade = (() => {
   function placeBoostPads(race) {
     const { track, count: n, spacing, pickups } = race;
     const pads = [];
-    for (let k = 0; k < BOOST_PADS_PER_LAP; k++) {
+    // Sprint : même densité par mètre qu'en circuit, entre PICKUP_EDGE m après le départ et PICKUP_EDGE m avant l'arrivée.
+    const [lo, hi] = race.closed ? [0, n] : [race.startIndex + Math.ceil(PICKUP_EDGE / spacing), race.finishIndex - Math.ceil(PICKUP_EDGE / spacing)];
+    const total = race.closed ? BOOST_PADS_PER_LAP : Math.max(1, Math.round(BOOST_PADS_PER_LAP * (hi - lo) * spacing / LAP_REFERENCE));
+    for (let k = 0; k < total; k++) {
       let best = -1, bestScore = Infinity;
-      for (let i = Math.floor(n * k / BOOST_PADS_PER_LAP); i < Math.floor(n * (k + 1) / BOOST_PADS_PER_LAP); i++) {
-        const fromLine = i * spacing > track.length / 2 ? i * spacing - track.length : i * spacing; // m signés depuis la ligne
+      for (let i = lo + Math.floor((hi - lo) * k / total); i < lo + Math.floor((hi - lo) * (k + 1) / total); i++) {
+        const fromLine = !race.closed ? (i - race.startIndex) * spacing : i * spacing > track.length / 2 ? i * spacing - track.length : i * spacing; // m signés depuis la ligne
         if (fromLine > -PAD_GRID_BEHIND && fromLine < PAD_GRID_AFTER) continue;
         const c = track.points[i], t = track.tangents[i], lat = PAD_LATERALS[k % PAD_LATERALS.length];
         const x = c.x + -t.z * lat, z = c.z + t.x * lat;
         if (pickups.some((q) => Math.hypot(q.x - x, q.z - z) < PAD_PICKUP_GAP)) continue;
         let score = 0;
-        for (let j = -PAD_BEHIND; j <= PAD_HORIZON; j++) score += race.curvature[(i + j + n) % n];
+        for (let j = -PAD_BEHIND; j <= PAD_HORIZON; j++) score += race.curvature[wrapIdx(race, i + j)];
         if (score < bestScore) { bestScore = score; best = i; }
       }
       if (best < 0) continue;
@@ -335,10 +358,8 @@ const arcade = (() => {
   // Plaque non voulue sur la trajectoire (à moins de BOT_PAD_RANGE m, à portée latérale) : décalage latéral qui la contourne
   // par le côté du centre de la piste, ou null. Sans lui, la difficulté ne changerait presque rien : on roule dessus par hasard.
   function botAvoidPad(race, car) {
-    const n = race.count;
     for (const pad of race.boostPads) {
-      let d = (((pad.index - car.trackIndex) % n) + n) % n;
-      if (d > n / 2) d -= n;
+      const d = idxDelta(race, car.trackIndex, pad.index);
       const ahead = d * race.spacing;
       if (ahead < -PAD_LENGTH / 2 || ahead > BOT_PAD_RANGE || wantsPad(car.bot, pad)) continue;
       if (Math.abs(pad.lateral - car.lateral) < PAD_WIDTH / 2 + BOT_PAD_CLEAR) return pad.lateral + (pad.lateral > 0 ? -1 : 1) * (PAD_WIDTH / 2 + BOT_PAD_CLEAR);
@@ -347,16 +368,14 @@ const arcade = (() => {
   }
 
   function botPad(race, car) {
-    const n = race.count;
     for (const pad of race.boostPads) {
-      let d = (((pad.index - car.trackIndex) % n) + n) % n;
-      if (d > n / 2) d -= n;
+      const d = idxDelta(race, car.trackIndex, pad.index);
       const ahead = d * race.spacing;
       if (ahead < PAD_LENGTH / 2 || ahead > BOT_PAD_RANGE) continue;
       if (!wantsPad(car.bot, pad)) continue;
       if (Math.abs(pad.lateral - car.lateral) > BOT_PAD_SLOPE * Math.max(ahead, 0) + PAD_WIDTH / 2) continue;
       let maxK = 0; // pas de décalage dans un virage : la piste doit être droite jusqu'à la plaque
-      for (let j = 0; j <= Math.max(d, 0); j++) maxK = Math.max(maxK, race.curvature[(car.trackIndex + j) % n]);
+      for (let j = 0; j <= Math.max(d, 0); j++) maxK = Math.max(maxK, race.curvature[wrapIdx(race, car.trackIndex + j)]);
       if (maxK > BOT_PAD_MAX_K) continue;
       return pad;
     }
@@ -365,7 +384,7 @@ const arcade = (() => {
 
   // Entrée d'un bot : même contrat que le joueur, analogique (throttle/brake/steer dans [-1, 1]).
   function botInput(race, car) {
-    const bot = car.bot, st = STYLES[car.style], n = race.count, sp = race.spacing;
+    const bot = car.bot, st = STYLES[car.style], sp = race.spacing;
     const speed = Math.max(0, car.speed);
     const pad = botPad(race, car); // en approche d'une plaque voulue : on vise la plaque elle-même, puis trajectoire ordinaire
     const afterPad = race.boostPads.some((p) => (car.padReadyAt[p.id] || 0) > race.time); // sorti d'une plaque : se recentrer
@@ -376,7 +395,7 @@ const arcade = (() => {
     const target = pointAt(race, car.trackIndex + look / sp);
     let aimX = target.x + -target.tz * offset, aimZ = target.z + target.tx * offset;
     if (pad) { // de loin on vise la plaque ; de près, un point au-delà et vers le centre : on la traverse déjà redressé
-      const ahead = (((pad.index - car.trackIndex) % n) + n) % n * sp;
+      const ahead = idxDelta(race, car.trackIndex, pad.index) * sp;
       const q = ahead > BOT_PAD_LINEUP ? null : pointAt(race, pad.index + BOT_PAD_EXIT / sp);
       aimX = q ? q.x + -q.tz * pad.lateral * BOT_PAD_INWARD : pad.x;
       aimZ = q ? q.z + q.tx * pad.lateral * BOT_PAD_INWARD : pad.z;
@@ -390,7 +409,7 @@ const arcade = (() => {
     const boosted = car.boostUntil > race.time;
     let limit = st.top * bot.speedFrac * boostFactors(race, car).top, maxK = 0;
     for (let d = 0; d <= BOT_BRAKE_HORIZON; d += sp * 3) {
-      const k = race.curvature[(car.trackIndex + Math.round(d / sp)) % n];
+      const k = race.curvature[wrapIdx(race, car.trackIndex + Math.round(d / sp))];
       maxK = Math.max(maxK, k);
       const safe = k < 1e-5 ? Infinity
         : (-k + Math.sqrt(k * k + 4 * (k / STEER_FALLOFF) * yawMax)) / (2 * k / STEER_FALLOFF);
@@ -490,15 +509,34 @@ const arcade = (() => {
       }
     }
     car.speed = vf; car.lateralSpeed = vl;
+    endWall(race, car);
+  }
+
+  // Sprint : le début et la fin du tracé sont fermés. Au-delà du premier ou du dernier point, la voiture est ramenée sur la ligne
+  // d'extrémité et la vitesse sortante est renvoyée (restitution des bords).
+  function endWall(race, car) {
+    if (race.closed || (car.trackIndex !== 0 && car.trackIndex !== race.count - 1)) return;
+    const p = race.track.points[car.trackIndex], t = race.track.tangents[car.trackIndex], out = car.trackIndex === 0 ? -1 : 1;
+    const along = ((car.x - p.x) * t.x + (car.z - p.z) * t.z) * out;
+    if (along <= 0) return;
+    car.x -= t.x * out * along; car.z -= t.z * out * along;
+    const v = getV(car), vn = (v.x * t.x + v.z * t.z) * out;
+    if (vn > 0) setV(car, v.x - (1 + WALL_RESTITUTION) * vn * t.x * out, v.z - (1 + WALL_RESTITUTION) * vn * t.z * out);
   }
 
   function trackProgress(race, car) {
-    let delta = car.trackIndex - car.prevIndex;
-    if (delta > race.count / 2) delta -= race.count;
-    else if (delta < -race.count / 2) delta += race.count;
+    const delta = idxDelta(race, car.prevIndex, car.trackIndex);
     car.prevIndex = car.trackIndex;
     car.cum += delta;
     if (car.cum > car.progress) car.progress = car.cum; // seul le maximum compte : marche arrière et demi-tour sont neutres
+    if (!race.closed) { // sprint : un seul passage, l'arrivée est la ligne finishIndex (progress est en échantillons depuis startIndex), pas d'événement 'lap'
+      if (!car.finished && car.progress >= race.finishIndex - race.startIndex) {
+        car.finished = true; car.finishTime = race.time; car.lapsDone = 1; car.lapTimes = [race.time]; car.bestLap = race.time;
+        emit(race, { type: 'finish', id: car.id, time: race.time });
+        if (car.human && race.humanFinishAt === null) race.humanFinishAt = race.time;
+      }
+      return;
+    }
     while (!car.finished && car.progress >= (car.lapsDone + 1) * race.count) {
       car.lapsDone++;
       const lapTime = race.time - car.lapStart;
@@ -566,6 +604,7 @@ const arcade = (() => {
   // Replace dans la piste après un déplacement (choc, onde) : jamais dehors, vitesse sortante annulée.
   function confine(race, car) {
     locate(race, car);
+    endWall(race, car);
     const limit = race.trackWidth / 2 - STYLES[car.style].half;
     if (Math.abs(car.lateral) <= limit) return;
     const side = Math.sign(car.lateral), t = race.track.tangents[car.trackIndex];
@@ -745,9 +784,7 @@ const arcade = (() => {
       let target = p.target === null ? null : race.cars.find((c) => c.id === p.target);
       if (!target || !canInteract(target)) target = p.target = null;
       if (target) { // suit la piste vers la cible, tire droit dessus quand elle est proche
-        const n = race.count;
-        let ahead = (((target.trackIndex - p.trackIndex) % n) + n) % n;
-        if (ahead > n / 2) ahead -= n;
+        const ahead = idxDelta(race, p.trackIndex, target.trackIndex);
         let ax = target.x, az = target.z;
         if (ahead * race.spacing > ROCKET_LOOK) {
           const q = pointAt(race, p.trackIndex + ROCKET_LOOK / race.spacing);
@@ -798,9 +835,8 @@ const arcade = (() => {
   // Recul : position le long de la piste (indices dépliés, indépendante de trackProgress) comparée à son maximum récent,
   // remis à la position courante à la levée de l'alerte.
   function updateWrongWay(race, car) {
-    const w = car.ww, n = race.count;
-    let d = car.trackIndex - w.last;
-    if (d > n / 2) d -= n; else if (d < -n / 2) d += n;
+    const w = car.ww;
+    const d = idxDelta(race, w.last, car.trackIndex);
     w.last = car.trackIndex; w.pos += d; w.peak = Math.max(w.peak, w.pos);
     const set = (on) => { if (car.wrongWay !== on) { car.wrongWay = on; emit(race, { type: 'wrongWay', id: car.id, on }); } };
     if (!race.started || car.wrecked || car.finished) { w.bad = w.good = 0; w.peak = w.pos; set(false); return; }
