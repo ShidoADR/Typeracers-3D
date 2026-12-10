@@ -152,6 +152,10 @@ function watchFrameRate(rawDt, elapsed) {
   #banner:not(.punctured) { top: 0; bottom: 0; display: grid; place-items: center; font-size: clamp(140px, 40vh, 420px); background: radial-gradient(ellipse at center, rgba(8, 10, 16, .78), transparent 70%); animation: countPulse 1s ease-out; }
   #banner:empty { display: none; }
   #banner.wide:not(.punctured) { font-size: clamp(56px, 12vh, 130px); letter-spacing: 6px; white-space: nowrap; }
+  #banner.offtrack:not(.punctured) { color: #ffb347; animation: offFade 1s ease-out forwards; }
+  @keyframes offFade { 0% { transform: scale(1.25); opacity: 0; } 15% { transform: scale(1); opacity: 1; } 100% { transform: scale(.97); opacity: 0; } }
+  #offRoadTag { position: absolute; left: 50%; bottom: 17%; transform: translateX(-50%); padding: 3px 14px; border-radius: 6px; background: rgba(20, 14, 6, .55); color: #ffb347; font-size: 14px; font-weight: 800; letter-spacing: 4px; pointer-events: none; }
+  #offRoadTag[hidden] { display: none; }
   @keyframes countPulse { 0% { transform: scale(1.5); opacity: 0; } 18% { transform: scale(1); opacity: 1; } 100% { transform: scale(.92); opacity: .85; } }
   #toast { position: absolute; top: 50%; width: 100%; text-align: center; font-size: 44px; font-weight: 900; letter-spacing: 2px; text-shadow: 0 4px 18px rgba(0, 0, 0, .7); opacity: 0; }
   #toast.show { animation: toast 1.6s ease-out; }
@@ -481,6 +485,7 @@ function watchFrameRate(rawDt, elapsed) {
   <div id="soloInfo" class="panel" hidden></div>
   <div id="sprintBar" class="panel" hidden><div class="rail"><i class="fill"></i><span class="dots"></span></div><div class="remain"></div></div>
   <div id="wrongWay" hidden><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M14 40V20a10 10 0 0 1 20 0v6" fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round"/><path d="M24 24l10 12 10-12z" fill="currentColor"/></svg><span>CONTRESENS !</span></div>
+  <div id="offRoadTag" hidden>HORS ROUTE</div>
   <div id="banner"></div>
   <div id="toast"></div>
   <div id="keysPanel" hidden></div>
@@ -1061,7 +1066,7 @@ function mergedParts(parts) {
 }
 
 function buildRocks(count, maximumDistance, hex) {
-  scatter(new THREE.DodecahedronGeometry(1), new THREE.MeshStandardMaterial({ roughness: 1, flatShading: true }), roadsideSpots(count, trackWidth / 2 + 2, maximumDistance), {
+  scatter(new THREE.DodecahedronGeometry(1), new THREE.MeshStandardMaterial({ roughness: 1, flatShading: true }), roadsideSpots(count, trackWidth / 2 + 7, maximumDistance), {
     tumble: true,
     sink: 0.2,
     size: () => {
@@ -1441,9 +1446,9 @@ function buildDesert() {
       [new THREE.CylinderGeometry(0.2, 0.2, 1, 7).rotateZ(Math.PI / 2), 0x3f7a3a, -0.6, 1.6, 0],
       [new THREE.CylinderGeometry(0.2, 0.2, 1.3, 7), 0x3f7a3a, -1.1, 2.3, 0],
     ]);
-    scatter(cactus, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8 }), roadsideSpots(140, 12, 110), { size: uniform(0.8, 1.5) });
+    scatter(cactus, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8 }), roadsideSpots(140, 15, 110), { size: uniform(0.8, 1.5) });
     const bush = mergedParts([[new THREE.IcosahedronGeometry(0.7, 0), 0x8a7a45, 0, 0.3, 0]]);
-    scatter(bush, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, flatShading: true }), roadsideSpots(260, 10, 100), { size: () => [randomly(0.8, 1.6), randomly(0.5, 1), randomly(0.8, 1.6)], tint: warm });
+    scatter(bush, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, flatShading: true }), roadsideSpots(260, 15, 100), { size: () => [randomly(0.8, 1.6), randomly(0.5, 1), randomly(0.8, 1.6)], tint: warm });
   }
   buildRocks(160, 80, 0xa4623a);
   buildHorizon(mesa, {
@@ -1924,7 +1929,7 @@ function buildRealVegetation(data, look, near, classAt, buildingAt) {
     for (let z = -extent; z <= extent; z += spacing) {
       const px = x + (Math.random() - 0.5) * spacing, pz = z + (Math.random() - 0.5) * spacing;
       const close = near(px, pz); // exact jusqu'à 40 m, Infinity au-delà
-      if (close < 13) continue;
+      if (close < 15) continue;
       const distance = far(px, pz); // exact jusqu'à ~120 m, Infinity au-delà (densité dégressive)
       const cls = classAt(px, pz);
       if (cls === 'water') continue;
@@ -1941,7 +1946,7 @@ function buildRealVegetation(data, look, near, classAt, buildingAt) {
     }
   }
   const palms = look.style === 'ville';
-  const add = (list) => { for (const [x, z] of list) { if (near(x, z) >= 13 && !buildingAt(x, z)) spots[palms && Math.random() < 0.5 ? 'palm' : 'tree'].push({ x, z, y: terrainHeight(x, z), distance: near(x, z) }); } };
+  const add = (list) => { for (const [x, z] of list) { if (near(x, z) >= 15 && !buildingAt(x, z)) spots[palms && Math.random() < 0.5 ? 'palm' : 'tree'].push({ x, z, y: terrainHeight(x, z), distance: near(x, z) }); } };
   const pairs = (flat) => { const out = []; for (let i = 0; i < flat.length; i += 2) out.push([flat[i], flat[i + 1]]); return out; };
   add(pairs(data.trees.isolated));
   for (const row of data.trees.rows) {
@@ -1953,7 +1958,7 @@ function buildRealVegetation(data, look, near, classAt, buildingAt) {
     }
   }
   for (const garden of gardenSpots) {
-    if (near(garden.x, garden.z) < 13 || buildingAt(garden.x, garden.z)) continue;
+    if (near(garden.x, garden.z) < 15 || buildingAt(garden.x, garden.z)) continue;
     spots[garden.palm ? 'palm' : 'tree'].push({ x: garden.x, z: garden.z, y: garden.y, distance: near(garden.x, garden.z) });
   }
   // arbres : modèles du style (près/loin), sinon un résineux simple
@@ -2086,41 +2091,16 @@ function buildTunnel(i0, i1) {
 // Glissières côté vallée (le terrain descend de plus de 3 m à 25 m de l'axe), murets côté montagne si le talus monte fort.
 function buildRealRoadside(data, tunnelRanges, look) {
   const { points, tangents } = sceneTrack;
-  const rails = [], walls = [];
-  const inTunnel = (i) => tunnelRanges.some(([a, b]) => i >= a - 4 && i <= b + 4);
-  for (let i = 12; i < points.length - 12; i += 1) {
-    if (inTunnel(i)) continue;
-    for (const side of [-1, 1]) {
-      const base = (offset) => { const x = points[i].x - tangents[i].z * offset * side, z = points[i].z + tangents[i].x * offset * side; return terrainHeight(x, z); };
-      // le relief est aplani sur ±12 m puis raccordé jusqu'à 40 m : on mesure à 34 m de l'axe
-      const drop = base(34) - base(trackWidth / 2 + 1);
-      if (drop < -4) rails.push([i, side]);
-      else if (drop > 7) walls.push([i, side]);
-    }
-  }
-  const place = (geometry, material, list, offset, lift) => {
-    if (!list.length) return;
-    const mesh = new THREE.InstancedMesh(geometry, material, list.length);
-    const placement = new THREE.Object3D();
-    list.forEach(([i, side], k) => {
-      const x = points[i].x - tangents[i].z * offset * side, z = points[i].z + tangents[i].x * offset * side;
-      placement.position.set(x, terrainHeight(x, z) + lift, z);
-      placement.rotation.set(0, Math.atan2(tangents[i].x, tangents[i].z), 0);
-      placement.updateMatrix();
-      mesh.setMatrixAt(k, placement.matrix);
-    });
-    mesh.castShadow = true;
-    decor.add(mesh);
-  };
+  // glissières et murets : dessinés par applyBarriers d'après les barrières jouées par la simulation
   if (look.talus) {
     // blocs gris au pied des talus qui montent le long de la route
     const boulders = [];
     for (let i = 14; i < points.length - 14; i += 2) {
       for (const side of [-1, 1]) {
         const height = (offset) => terrainHeight(points[i].x - tangents[i].z * offset * side, points[i].z + tangents[i].x * offset * side);
-        if (height(22) - height(9) < 3) continue;
+        if (height(24) - height(12) < 3) continue;
         for (let k = 0; k < 2; k++) {
-          const offset = 11.5 + Math.random() * 7;
+          const offset = 15.5 + Math.random() * 6;
           const x = points[i].x - tangents[i].z * offset * side, z = points[i].z + tangents[i].x * offset * side;
           boulders.push({ x, z, y: terrainHeight(x, z), distance: 0 });
         }
@@ -2132,10 +2112,6 @@ function buildRealRoadside(data, tunnelRanges, look) {
         { size: () => { const s = 0.6 + Math.random() * 1.6; return [s * 1.3, s * 0.8, s]; }, castShadow: false, cell: 120 });
     }
   }
-  const steel = new THREE.MeshStandardMaterial({ color: 0xb4b8bd, roughness: 0.5, metalness: 0.6 });
-  place(new THREE.BoxGeometry(0.1, 0.3, 3.2), steel, rails, trackWidth / 2 + 1.4, 0.7);
-  place(new THREE.BoxGeometry(0.14, 0.9, 0.14).translate(0, 0.45, 0), steel, rails.filter(([i]) => i % 2 === 0), trackWidth / 2 + 1.4, 0);
-  place(new THREE.BoxGeometry(0.5, 1, 3.2), new THREE.MeshStandardMaterial({ color: 0x9a9388, roughness: 0.95 }), walls, trackWidth / 2 + 1.6, 0.5);
 }
 
 function buildRealLamps(data) {
@@ -2235,6 +2211,99 @@ function disposeDecor(root) {
 let sceneKey = '';
 const trackKey = (name, format) => `${name}|${format === 'sprint' ? 'sprint' : 'circuit'}`;
 const trackFor = (name, format) => (format === 'sprint' ? buildSprint(name) : track);
+// Barrières de la course arcade : dessinées exactement là où la simulation les joue (trackBarriers), et nulle part ailleurs.
+let barrierGroup = null;
+function clearBarriers() {
+  if (!barrierGroup) return;
+  scene.remove(barrierGroup);
+  disposeDecor(barrierGroup);
+  barrierGroup = null;
+}
+
+// Liste de barrières pour la course locale (null : la simulation joue des murs partout, comme avant).
+function barriersFor(name, format) {
+  try {
+    return trackBarriers(sceneTrack, format === 'sprint' ? name : mapStyle(name), format === 'sprint' ? realData.get(name)?.barriers : undefined);
+  } catch {
+    return null;
+  }
+}
+
+function applyBarriers(list) {
+  clearBarriers();
+  const { points, tangents } = sceneTrack;
+  const n = points.length, half = trackWidth / 2;
+  const entries = list || [-1, 1].map((side) => ({ side, i0: 0, i1: n - 1, kind: 'wall' }));
+  const real = Boolean(activeMap.real);
+  const group = new THREE.Group();
+  const wallMaterial = new THREE.MeshStandardMaterial({ color: real ? 0x9a9388 : 0xe2ded2, roughness: 0.95, side: THREE.DoubleSide });
+  const steel = new THREE.MeshStandardMaterial({ color: 0xb4b8bd, roughness: 0.5, metalness: 0.6, side: THREE.DoubleSide });
+  const postMaterial = new THREE.MeshStandardMaterial({ color: 0x80848a, roughness: 0.6, metalness: 0.4 });
+  const wallTop = real ? 0.9 : 0.75;
+  const profiles = {
+    wall: [[-0.1, -0.7], [0.45, -0.7], [0.45, wallTop], [-0.1, wallTop]],
+    guardrail: [[0.05, 0.5], [0.05, 0.88], [0.18, 0.88], [0.18, 0.5]],
+  };
+  const posts = [];
+  const strip = (indices, side, kind) => {
+    const profile = profiles[kind], edges = profile.length;
+    const positions = [], index = [];
+    indices.forEach((i, sample) => {
+      const t = tangents[i], p = points[i];
+      for (let e = 0; e < edges; e++) {
+        for (const [d, height] of [profile[e], profile[(e + 1) % edges]]) {
+          const offset = side * (half + d);
+          const x = p.x - t.z * offset, z = p.z + t.x * offset;
+          positions.push(x, terrainHeight(x, z) + roadLift + height, z);
+        }
+      }
+      if (sample < indices.length - 1) {
+        for (let e = 0; e < edges; e++) {
+          const a = sample * edges * 2 + e * 2, b = a + edges * 2;
+          index.push(a, a + 1, b, a + 1, b + 1, b);
+        }
+      }
+      if (kind === 'guardrail' && sample % 2 === 0) posts.push([p.x - t.z * side * (half + 0.3), p.z + t.x * side * (half + 0.3), Math.atan2(t.x, t.z)]);
+    });
+    if (indices.length < 2) return;
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geometry.setIndex(index);
+    geometry.computeVertexNormals();
+    group.add(new THREE.Mesh(geometry, kind === 'wall' ? wallMaterial : steel));
+  };
+  const blocks = [];
+  for (const { side, i0, i1, kind } of entries) {
+    if (kind === 'end') { blocks.push(i0); continue; }
+    if (!side || !profiles[kind]) continue;
+    const indices = [];
+    for (let i = i0; i <= i1; i++) indices.push(i);
+    if (sceneTrack.closed !== false && i0 === 0 && i1 === n - 1) indices.push(0);
+    strip(indices, side, kind);
+  }
+  if (posts.length) {
+    const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(0.12, 1, 0.12).translate(0, 0.3, 0), postMaterial, posts.length);
+    const placement = new THREE.Object3D();
+    posts.forEach(([x, z, yaw], k) => {
+      placement.position.set(x, terrainHeight(x, z) + roadLift, z);
+      placement.rotation.set(0, yaw, 0);
+      placement.updateMatrix();
+      mesh.setMatrixAt(k, placement.matrix);
+    });
+    group.add(mesh);
+  }
+  for (const i of blocks) {
+    // mur d'extrémité du sprint : un bloc en travers de la route, côté hors-parcours
+    const t = tangents[i], p = points[i], sign = i === 0 ? -1 : 1;
+    const block = new THREE.Mesh(new THREE.BoxGeometry(trackWidth + 1.6, 1.4, 0.8), wallMaterial);
+    block.position.set(p.x + t.x * sign * 0.6, terrainHeight(p.x, p.z) + roadLift + 0.5, p.z + t.z * sign * 0.6);
+    block.rotation.y = Math.atan2(t.x, t.z);
+    group.add(block);
+  }
+  barrierGroup = group;
+  scene.add(group);
+}
+
 function applyMap(name, format = 'circuit') {
   if (format !== 'sprint') name = mapStyle(name); // une carte réelle n'existe qu'en sprint
   const style = maps[mapStyle(name)];
@@ -2243,6 +2312,7 @@ function applyMap(name, format = 'circuit') {
   const map = real ? realMapConfig(name, real) : style;
   sceneKey = trackKey(name, format);
   sceneTrack = trackFor(name, format);
+  clearBarriers();
   activeMap = map;
   heightField = real ? makeHeightField(real, trackIndexer(sceneTrack.points)) : null;
   cullCells = [];
@@ -3269,9 +3339,9 @@ function setWreckLook(view, wrecked) {
 function updateArcadeCarView(view, dt) {
   const { car, mesh } = view;
   const now = race.time;
-    setWreckLook(view, car.wrecked);
+    setWreckLook(view, car.wrecked && !car.offTrack);
   mesh.visible = !(now < car.ghostUntil) || Math.floor(now * 10) % 2 === 0;
-  if (car.wrecked && view.dust && Math.random() < 40 * dt) emitDust(view.dust, car.x, mesh.position.y + 0.8, car.z, 1.2, 0.5);
+  if (car.wrecked && !car.offTrack && view.dust && Math.random() < 40 * dt) emitDust(view.dust, car.x, mesh.position.y + 0.8, car.z, 1.2, 0.5);
   const since = now - car.hitAt;
   if (since >= 0 && since < 0.8) {
     const k = since / 0.8;
@@ -3353,7 +3423,8 @@ function updateCarView(view, time, dt) {
 
   const dustStyle = view.dustStyle;
   // crevaison : surplus modeste, pour que le nuage reste bas et derrière le véhicule
-  const dustRate = (car.speed * 0.5 + (sagging ? 12 : 0)) * activeMap.dust.rate * dustStyle.rate;
+  const dustRate = (car.speed * 0.5 + (sagging ? 12 : 0)) * activeMap.dust.rate * dustStyle.rate * (race.arcade && car.offRoad ? 4 : 1);
+  if (race.arcade && car.offRoad && !car.wrecked && car.speed > 6 && car === ownCar()) shakeFor(0.06 + Math.min(0.1, car.speed * 0.003));
   if ((car.speed > 5 || sagging) && Math.random() < dustRate * dt) {
     // au sol, juste derrière le bord arrière du pneu (le nuage ne doit pas recouvrir le véhicule vu de la caméra de poursuite)
     emitDust(view.dust, car.x + sinHeading * view.dustZ, y, car.z + cosHeading * view.dustZ, dustStyle.spread, 0.1);
@@ -4058,12 +4129,14 @@ function soloResults(focus) {
   if (raceSprint()) {
     setHtmlIfChanged(element('resultRows'), `<tr><th>${escapeHtml(mapTitle(sceneTrack.map))}</th><th>CETTE COURSE</th><th>RECORD</th></tr>
       <tr class="player"><td>Temps</td><td>${formatTime(focus.finishTime)}</td><td>${race.newRecord || !record ? best(focus.finishTime) : best(record.total)}</td></tr>
-      <tr><td>Écart au record</td><td colspan="2">${record ? formatGap(focus.finishTime - record.total) : '—'}</td></tr>`);
+      <tr><td>Écart au record</td><td colspan="2">${record ? formatGap(focus.finishTime - record.total) : '—'}</td></tr>
+      <tr><td>Épaves · Sorties</td><td colspan="2">${race.stats?.[focus.id]?.wrecks ?? 0} · ${race.stats?.[focus.id]?.offs ?? 0}</td></tr>`);
     return;
   }
   setHtmlIfChanged(element('resultRows'), `<tr><th></th><th>CE TOUR</th><th>RECORD</th></tr>
     <tr class="player"><td>Temps total</td><td>${formatTime(focus.finishTime)}</td><td>${race.newRecord || !record ? best(focus.finishTime) : best(record.total)}</td></tr>
-    <tr><td>Meilleur tour</td><td>${best(focus.bestLap)}</td><td>${best(record && record.lap < focus.bestLap ? record.lap : focus.bestLap)}</td></tr>`);
+    <tr><td>Meilleur tour</td><td>${best(focus.bestLap)}</td><td>${best(record && record.lap < focus.bestLap ? record.lap : focus.bestLap)}</td></tr>
+    <tr><td>Épaves · Sorties</td><td colspan="2">${race.stats?.[focus.id]?.wrecks ?? 0} · ${race.stats?.[focus.id]?.offs ?? 0}</td></tr>`);
 }
 
 function arcadeHud(focus) {
@@ -4107,12 +4180,20 @@ function arcadeHud(focus) {
   announceCountdown();
   const banner = element('banner');
   banner.classList.remove('punctured');
+  if (!focus.wrecked) banner.classList.remove('offtrack');
+  element('offRoadTag').hidden = !(focus.offRoad && !focus.wrecked && !focus.finished && race.countdown <= 0);
   if (race.countdown > 0) {
     banner.classList.remove('wide');
     setBanner(Math.ceil(race.countdown));
   } else if (focus.wrecked) {
     banner.classList.add('wide');
-    setBanner(`RETOUR ${Math.max(1, Math.ceil(focus.wreckUntil - race.time))}`);
+    if (focus.offTrack && focus === ownCar() && arcadeBanner.text === 'HORS PISTE !' && race.time < arcadeBanner.until) {
+      banner.classList.add('offtrack');
+      setBanner('HORS PISTE !');
+    } else {
+      banner.classList.remove('offtrack');
+      setBanner(`RETOUR ${Math.max(1, Math.ceil(focus.wreckUntil - race.time))}`);
+    }
   } else {
     banner.classList.add('wide');
     setBanner(race.time < arcadeBanner.until ? arcadeBanner.text : '');
@@ -4133,7 +4214,7 @@ function arcadeHud(focus) {
   if (race.solo) return soloResults(focus);
   const place = order.indexOf(focus) + 1;
   element('resultTitle').innerHTML = !ownCar() ? 'COURSE TERMINÉE' : place === 1 ? '<span>VICTOIRE</span>' : `${place}<span>e</span> PLACE`;
-  setHtmlIfChanged(element('resultRows'), `<tr><th>${raceSprint() ? escapeHtml(mapTitle(sceneTrack.map)) : ''}</th><th>PILOTE</th><th>TEMPS</th><th>${raceSprint() ? 'ÉCART' : 'MEILLEUR TOUR'}</th><th>ÉPAVES</th><th>COUPS</th></tr>${order.map((car, i) => `<tr class="${car.id === ownId ? 'player' : ''}"><td>${car.finished && medals[i] ? medals[i] : i + 1}</td><td>${colorDot(car)}${escapeHtml(car.name)}</td><td>${car.finished ? formatTime(car.finishTime) : '—'}</td><td>${raceSprint() ? (car.finished && order[0].finished ? (i ? `+${(car.finishTime - order[0].finishTime).toFixed(2).replace('.', ',')} s` : '—') : '—') : car.bestLap === null ? '—' : formatTime(car.bestLap)}</td><td>${race.stats[car.id].wrecks}</td><td>${race.stats[car.id].hits}</td></tr>`).join('')}`);
+  setHtmlIfChanged(element('resultRows'), `<tr><th>${raceSprint() ? escapeHtml(mapTitle(sceneTrack.map)) : ''}</th><th>PILOTE</th><th>TEMPS</th><th>${raceSprint() ? 'ÉCART' : 'MEILLEUR TOUR'}</th><th>ÉPAVES</th><th>SORTIES</th><th>COUPS</th></tr>${order.map((car, i) => `<tr class="${car.id === ownId ? 'player' : ''}"><td>${car.finished && medals[i] ? medals[i] : i + 1}</td><td>${colorDot(car)}${escapeHtml(car.name)}</td><td>${car.finished ? formatTime(car.finishTime) : '—'}</td><td>${raceSprint() ? (car.finished && order[0].finished ? (i ? `+${(car.finishTime - order[0].finishTime).toFixed(2).replace('.', ',')} s` : '—') : '—') : car.bestLap === null ? '—' : formatTime(car.bestLap)}</td><td>${race.stats[car.id].wrecks}</td><td>${race.stats[car.id].offs}</td><td>${race.stats[car.id].hits}</td></tr>`).join('')}`);
 }
 
 const bonusInfo = { nitro: ['🔥', 'Nitro'], bouclier: ['🛡️', 'Bouclier'], reparation: ['🔧', 'Réparation'], mine: ['💣', 'Mine'], fusee: ['🚀', 'Fusée'], onde: ['🌀', 'Onde'] };
@@ -4206,6 +4287,17 @@ function consumeArcadeEvents() {
         if (nearness(subject.x, subject.z) > 0) arcadeSounds.wreck();
         if (event.id === ownId) { showToast('ÉPAVE !', 'loss'); shakeFor(0.8); }
         break;
+      case 'offRoad':
+        if (event.on && subject && nearness(subject.x, subject.z) > 0) arcadeSounds.gravel(nearness(subject.x, subject.z));
+        break;
+      case 'offTrack':
+        if (!subject) break;
+        tally(event.id, 'offs');
+        if (event.id !== ownId) break;
+        Object.assign(arcadeBanner, { text: 'HORS PISTE !', until: race.time + 1 });
+        arcadeSounds.offTrack();
+        if (helpState.hintsOn && !helpState.offShown) { helpState.offShown = true; showToast('Reste sur la route : hors piste = 3 s de pénalité', 'loss'); }
+        break;
       case 'respawn':
         if (subject) emitSparks(subject.x, groundAt(subject.x, subject.z) + 1, subject.z, 20, 5, [0.5, 0.9, 1]);
         break;
@@ -4264,7 +4356,7 @@ function consumeArcadeEvents() {
 function updateHud(focus) {
   if (race.arcade) return arcadeHud(focus);
   element('hud').classList.remove('arcade', 'solo');
-  for (const id of ['soloInfo', 'keysPanel', 'coach', 'bonusBubble', 'wrongWay', 'sprintBar']) element(id).hidden = true;
+  for (const id of ['soloInfo', 'keysPanel', 'coach', 'bonusBubble', 'wrongWay', 'offRoadTag', 'sprintBar']) element(id).hidden = true;
   element('bestLap').hidden = true;
   element('arcadeSlots').hidden = true;
   element('gauge').querySelector('small').textContent = 'mots/min';
@@ -4716,6 +4808,8 @@ const arcadeSounds = {
     playNoise({ from: 1400, to: 90, duration: 0.7, loudness: 0.55, type: 'lowpass' });
     playSweep(120, 30, 0.5, 0.5);
   },
+  gravel(strength = 1) { playNoise({ from: 3800, to: 1400, duration: 0.3, loudness: 0.16 * strength }); },
+  offTrack() { playSweep(330, 110, 0.35, 0.18, 'sawtooth'); playNoise({ from: 2500, to: 400, duration: 0.3, loudness: 0.12 }); },
   pickup() { [660, 880, 1320].forEach((frequency, i) => playTone(frequency, 0.1, i * 0.05, 0.12)); },
   whoosh(strength = 1) {
     playNoise({ from: 400, to: 2600, duration: 0.45, loudness: 0.12 * strength });
@@ -4934,11 +5028,13 @@ function startOnlineRace(data) {
   for (const view of carViews) removeCarView(view);
   clearArcadeFx();
   applyMap(info.map || data.map, info.format);
+  const barriers = Array.isArray(info.barriers) ? info.barriers : barriersFor(info.map || data.map, info.format);
+  applyBarriers(barriers);
   const neutral = { lane: 0, distance: 0, typed: 0, punctures: 0, penalty: 0, penaltySpan: 0, streak: 0, mistake: '' };
   const drivers = info.drivers.map((driver) => ({ ...driver, model: driver.style, ...neutral }));
-  const make = () => arcade.createArcadeRace({ track: sceneTrack, drivers, laps: info.laps, trackWidth: info.trackWidth || trackWidth, seed: info.seed, difficulty: info.difficulty });
+  const make = () => arcade.createArcadeRace({ track: sceneTrack, drivers, laps: info.laps, barriers, trackWidth: info.trackWidth || trackWidth, seed: info.seed, difficulty: info.difficulty });
   race = make();
-  Object.assign(race, { arcade: true, online: true, startAt: 1, text: '', stats: Object.fromEntries(race.cars.map((car) => [car.id, { wrecks: 0, hits: 0 }])) });
+  Object.assign(race, { arcade: true, online: true, startAt: 1, text: '', stats: Object.fromEntries(race.cars.map((car) => [car.id, { wrecks: 0, hits: 0, offs: 0 }])) });
   for (const driver of drivers) online.names[driver.id] = driver.name;
   Object.assign(online, { pred: make(), raceId: info.raceId, phase: 'racing', latest: null, snaps: [], pending: [], recent: [], predActive: false, corr: { x: 0, z: 0, h: 0 }, seq: 0, sentJson: '', sentAt: 0, fireCount: 0, swapCount: 0, fireBack: false, lastInput: null });
   carViews = race.cars.map(buildCarView);
@@ -5158,11 +5254,11 @@ function saveRecord(record) {
 const formatGap = (seconds) => `${seconds <= 0 ? '−' : '+'}${Math.abs(seconds).toFixed(2).replace('.', ',')} s`;
 
 // Aides aux commandes : le panneau du compte à rebours est permanent, les aides contextuelles servent aux 3 premières courses.
-const helpState = { hintsOn: false, accelSeen: false, pickupShown: false, swapShown: false, padShown: false, bubble: { text: '', until: 0, usable: false } };
+const helpState = { hintsOn: false, accelSeen: false, pickupShown: false, swapShown: false, padShown: false, offShown: false, bubble: { text: '', until: 0, usable: false } };
 function startHelp() {
   let runs = 0;
   try { runs = Number(localStorage.getItem('arcadeRuns')) || 0; localStorage.setItem('arcadeRuns', runs + 1); } catch {}
-  Object.assign(helpState, { hintsOn: runs < 3, accelSeen: false, pickupShown: false, swapShown: false, padShown: false, bubble: { text: '', until: 0, usable: false } });
+  Object.assign(helpState, { hintsOn: runs < 3, accelSeen: false, pickupShown: false, swapShown: false, padShown: false, offShown: false, bubble: { text: '', until: 0, usable: false } });
   element('keysPanel').innerHTML = `<h3>Commandes</h3><ul id="keysList">${controlsMarkup()}</ul>`;
 }
 function bonusHint(own, bonus) {
@@ -5211,6 +5307,8 @@ function launchArcade(format) {
   if (!sound) startEngineSound();
   resetRace();
   applyMap(courseMap(), format);
+  const barriers = barriersFor(courseMap(), format);
+  applyBarriers(barriers);
   element('menu').hidden = true;
   document.activeElement.blur();
   element('connection').textContent = '';
@@ -5225,8 +5323,8 @@ function launchArcade(format) {
     const style = styles[Math.floor(Math.random() * styles.length)];
     drivers.push({ id: `bot${i + 1}`, name: botName, color: colors[i], style, model: style, ...neutral });
   });
-  race = arcade.createArcadeRace({ track: sceneTrack, drivers, laps: 3, trackWidth, seed: Math.floor(Math.random() * 2 ** 31), difficulty: solo ? 'normal' : arcadeLevel });
-  Object.assign(race, { arcade: true, solo, record: solo ? loadRecord() : null, startAt: 1, text: '', stats: Object.fromEntries(race.cars.map((car) => [car.id, { wrecks: 0, hits: 0 }])) });
+  race = arcade.createArcadeRace({ track: sceneTrack, barriers, drivers, laps: 3, trackWidth, seed: Math.floor(Math.random() * 2 ** 31), difficulty: solo ? 'normal' : arcadeLevel });
+  Object.assign(race, { arcade: true, solo, record: solo ? loadRecord() : null, startAt: 1, text: '', stats: Object.fromEntries(race.cars.map((car) => [car.id, { wrecks: 0, hits: 0, offs: 0 }])) });
   ownId = 'player';
   carViews = race.cars.map(buildCarView);
   feedback = { level: 0, place: null, placeAt: 0 };
