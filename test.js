@@ -1384,48 +1384,93 @@ async function checkCourseOnlineCarContact() {
   }, { ana: { ...full, steer: 1 }, bao: full });
 }
 
-// Le même contact vu par le code client d'index.html (receiveFrame, sampleCar, presentCars, sendDrive, updateOnline), avec 50 ms de latence
-// dans chaque sens : chez chacun des deux joueurs, les voitures affichées se touchent sans se traverser.
-async function checkOnlineClientContact() {
-  const base = `http://localhost:${server.address().port}`;
-  const latency = 50;
-  const post = (route, body) => fetch(base + route, { method: 'POST', body: JSON.stringify(body) });
+// ---- Client en ligne d'index.html joué dans Node contre le serveur ----
+
+// Réseau simulé dans un sens : heure d'envoi -> heure d'arrivée (ms). Latence de base + gigue ; pauses d'économie d'énergie du Wi-Fi
+// (ce qui part pendant une pause arrive groupé à sa fin) ; l'ordre est conservé (TCP).
+function simulatedLink(rng, { base, jitter = 0, burst = null }) {
+  const pauses = [];
+  if (burst) for (let t = Date.now(), end = t + 120000; t < end;) {
+    t += burst.every[0] + rng() * (burst.every[1] - burst.every[0]);
+    const length = burst.length[0] + rng() * (burst.length[1] - burst.length[0]);
+    pauses.push([t, t + length]);
+    t += length;
+  }
+  let last = 0;
+  return (sentAt) => {
+    let at = sentAt + base[0] + rng() * (base[1] - base[0]) + rng() * jitter;
+    for (const [start, end] of pauses) if (at >= start && at < end) at = end;
+    return (last = Math.max(at, last));
+  };
+}
+
+// Un onglet : les fonctions du client en ligne d'index.html dans un contexte isolé ; instantanés reçus et POST envoyés passent par le réseau simulé.
+function onlineBrowser(base, player, network, rng) {
   const html = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
   const source = (name) => new RegExp(`\\nfunction ${name}\\([^]*?\\n}\\n`).exec(html)[0];
-  const clientCode = [html.split('\n').find((line) => line.startsWith('const angleDelta =')), ...['receiveFrame', 'sampleCar', 'presentCars', 'sendDrive', 'updateOnline'].map(source)].join('\n');
-  const browser = (player, keys) => {
-    const delayed = (url, options) => pause(latency).then(() => fetch(base + url, options)).then((response) => pause(latency).then(() => response));
-    const context = vm.createContext({ arcade, performance, fetch: delayed, ownId: player.id, ownToken: player.token, driveKeys: new Set(keys) });
-    vm.runInContext(`var online = { snaps: [], pending: [], recent: [], offset: 0, recvAt: 0, rtt: 0.03, predActive: false, corr: { x: 0, z: 0, h: 0 }, seq: 0, sentJson: '', sentAt: 0, fireCount: 0, swapCount: 0, fireBack: false, lastInput: null, latest: null };
-      var race, carViews = [], interpDelay = 100;
-      const clamp = (v, low, high) => Math.max(low, Math.min(high, v)), ownCar = () => race.cars.find((car) => car.id === ownId), carNamed = (id) => race.cars.find((car) => car.id === id);
-      function removeCarView() {}
-      ${clientCode}
-      globalThis.api = { receiveFrame, updateOnline, start(make, raceId) { race = make(); Object.assign(online, { pred: make(), raceId }); }, cars: () => race.cars };`, context);
-    return { ...context.api, player, delivered: 0 };
+  const clientCode = [/\nconst online = \{[^]*?\n\};\n/.exec(html)[0], ...html.split('\n').filter((line) => /^const (angleDelta|interpDelay) =/.test(line)),
+    ...['receiveFrame', 'sampleCar', 'presentCars', 'advanceOwn', 'replayOwn', 'sendDrive', 'updateOnline'].map(source)].join('\n');
+  const up = simulatedLink(rng, network), down = simulatedLink(rng, network);
+  const wait = (link) => { const now = Date.now(); return pause(link(now) - now); };
+  const slowFetch = async (url, options) => { await wait(up); const response = await fetch(base + url, options); await wait(down); return response; };
+  const context = vm.createContext({ arcade, performance, fetch: slowFetch, ownId: player.id, ownToken: player.token, driveKeys: new Set() });
+  vm.runInContext(`var race, carViews = [];
+    const clamp = (v, low, high) => Math.max(low, Math.min(high, v)), ownCar = () => race.cars.find((car) => car.id === ownId), carNamed = (id) => race.cars.find((car) => car.id === id);
+    function removeCarView() {}
+    ${clientCode}
+    globalThis.api = { receiveFrame, updateOnline, online, start(make, raceId) { race = make(); Object.assign(online, { pred: make(), raceId }); }, cars: () => race.cars };`, context);
+  const tab = { ...context.api, player, keys: context.driveKeys, arrivals: [] };
+  // Instantanés arrivés au navigateur (heure d'arrivée simulée atteinte), dans l'ordre ; rend le nombre traité.
+  tab.deliver = (raceId, onFrame = (data) => tab.receiveFrame(data)) => {
+    const { frames } = player;
+    while (tab.arrivals.length < frames.length) tab.arrivals.push(down(frames[tab.arrivals.length].receivedAt + performance.timeOrigin));
+    let count = 0;
+    for (tab.delivered ??= 0; tab.delivered < frames.length && tab.arrivals[tab.delivered] <= Date.now(); count++) {
+      const data = frames[tab.delivered++];
+      if (data.raceId === raceId) onFrame(data);
+    }
+    return count;
   };
+  return tab;
+}
+
+// Salon course de deux humains (Ana, Bao), sans adversaire, lancé ; chaque joueur a son onglet simulé.
+async function onlineDuel(network, seed = 1, laps = 1) {
+  const base = `http://localhost:${server.address().port}`;
+  const post = (route, body) => fetch(base + route, { method: 'POST', body: JSON.stringify(body) });
+  const ana = await openCourse(base, 'room=new&mode=course&name=Ana&model=rallye&map=desert');
+  const bao = await openCourse(base, `room=${ana.roomId}&name=Bao&model=coupe`);
+  await post('/settings', { token: ana.token, opponents: 'aucun', laps });
+  await post('/start', { token: ana.token });
+  const info = (await (await fetch(`${base}/state?room=${ana.roomId}`)).json()).race;
+  const { track, trackWidth } = await getTrack(undefined);
+  const make = () => arcade.createArcadeRace({ track, drivers: info.drivers, laps: info.laps, trackWidth: info.trackWidth || trackWidth, seed: info.seed, difficulty: info.difficulty });
+  let state = seed >>> 0;
+  const rng = () => { state = (state + 0x6D2B79F5) >>> 0; let t = Math.imul(state ^ (state >>> 15), state | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  const tabs = [onlineBrowser(base, ana, network, rng), onlineBrowser(base, bao, network, rng)];
+  for (const tab of tabs) tab.start(make, info.raceId);
+  const duel = { ana, bao, tabs, raceId: info.raceId, race: () => rooms.get(ana.roomId).course.race, leave: async () => { ana.leave(); bao.leave(); await pause(200); } };
+  for (let waited = 0; !ana.frames.at(-1)?.snap.started && waited < 6000; waited += 16) {
+    for (const tab of tabs) { tab.deliver(info.raceId); tab.updateOnline(0.016); }
+    await pause(16);
+  }
+  return duel;
+}
+
+// Le même contact vu par le code client d'index.html, avec 50 ms de latence dans chaque sens : chez chacun des deux joueurs,
+// les voitures affichées se touchent sans se traverser.
+async function checkOnlineClientContact() {
   const scenario = async (label, place, keys) => {
-    const ana = await openCourse(base, 'room=new&mode=course&name=Ana&model=rallye&map=desert');
-    const bao = await openCourse(base, `room=${ana.roomId}&name=Bao&model=coupe`);
-    await post('/settings', { token: ana.token, opponents: 'aucun', laps: 1 });
-    await post('/start', { token: ana.token });
-    const info = (await (await fetch(`${base}/state?room=${ana.roomId}`)).json()).race;
-    const { track, trackWidth } = await getTrack(undefined);
-    const make = () => arcade.createArcadeRace({ track, drivers: info.drivers, laps: info.laps, trackWidth: info.trackWidth || trackWidth, seed: info.seed, difficulty: info.difficulty });
-    const clients = [browser(ana, keys.ana), browser(bao, keys.bao)];
-    for (const client of clients) client.start(make, info.raceId);
+    const duel = await onlineDuel({ base: [50, 50] });
+    const clients = duel.tabs;
+    clients.forEach((client, i) => [keys.ana, keys.bao][i].forEach((key) => client.keys.add(key)));
     const frame = (dt) => {
       for (const client of clients) {
-        const { frames } = client.player;
-        while (client.delivered < frames.length && frames[client.delivered].receivedAt + latency <= performance.now()) {
-          const data = frames[client.delivered++];
-          if (data.raceId === info.raceId) client.receiveFrame(data);
-        }
+        client.deliver(duel.raceId);
         client.updateOnline(dt);
       }
     };
-    for (let waited = 0; !ana.frames.at(-1)?.snap.started && waited < 6000; waited += 16) { frame(0.016); await pause(16); }
-    const race = rooms.get(ana.roomId).course.race;
+    const race = duel.race();
     place(race.cars[0], race.cars[1]);
     const closest = [Infinity, Infinity];
     let last = performance.now();
@@ -1439,9 +1484,7 @@ async function checkOnlineClientContact() {
         closest[i] = Math.min(closest[i], capsuleGap(own, other));
       });
     }
-    ana.leave();
-    bao.leave();
-    await pause(200);
+    await duel.leave();
     console.log(`contact en ligne vu par les clients, ${label} : écart minimal affiché ${closest.map((gap) => gap.toFixed(2)).join(' / ')} m`);
     clients.forEach((client, i) => {
       assert(closest[i] > -0.3, `${label}, écran ${['d’Ana', 'de Bao'][i]} : les voitures ne se traversent pas (${closest[i].toFixed(2)} m)`);
@@ -1454,6 +1497,70 @@ async function checkOnlineClientContact() {
   await scenario('de côté', (a, b) => {
     b.x = a.x - Math.cos(a.heading) * 3; b.z = a.z + Math.sin(a.heading) * 3; b.heading = a.heading;
   }, { ana: ['ArrowUp', 'ArrowRight'], bao: ['ArrowUp'] });
+}
+
+// Réseau local en Wi-Fi (5-20 ms, gigue 0-80 ms, pauses d'économie d'énergie de 100-300 ms toutes les 0,5-1,5 s, dans les deux sens) :
+// deux joueurs roulent de concert au clavier ; chez chacun, l'autre voiture avance sans à-coups et la mienne n'est pas rappelée en arrière.
+async function checkOnlineWifi() {
+  const wifi = { base: [5, 20], jitter: 80, burst: { every: [500, 1500], length: [100, 300] } };
+  const duel = await onlineDuel(wifi, 7, 3);
+  const { tabs } = duel;
+  // pilote au clavier : braque à fond vers un point 25 m devant sur la piste, d'après ce qu'il voit (sa voiture prédite)
+  const steerKeys = (tab) => {
+    const pred = tab.online.pred, car = pred.cars.find((c) => c.id === tab.player.id), points = pred.track.points;
+    let best = 0;
+    for (let i = 0, nearest = Infinity; i < points.length; i += 2) {
+      const d = (points[i].x - car.x) ** 2 + (points[i].z - car.z) ** 2;
+      if (d < nearest) { nearest = d; best = i; }
+    }
+    const aim = points[(best + Math.round(25 / pred.spacing)) % points.length];
+    const want = Math.atan2(aim.x - car.x, aim.z - car.z), turn = Math.atan2(Math.sin(want - car.heading), Math.cos(want - car.heading));
+    tab.keys.clear();
+    tab.keys.add('ArrowUp');
+    if (Math.abs(turn) > 0.06) tab.keys.add(turn > 0 ? 'ArrowLeft' : 'ArrowRight');
+  };
+  const stats = tabs.map(() => ({ other: { frames: 0, jumps: 0, back: 0 }, own: { frames: 0, jumps: 0, back: 0 }, errors: [] }));
+  const previous = tabs.map(() => ({}));
+  const start = performance.now();
+  let last = start;
+  while (performance.now() - start < 7000) {
+    await pause(16);
+    const now = performance.now(), dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    tabs.forEach((tab, i) => {
+      // écart de prédiction à chaque instantané : où je montrais ma voiture, contre où l'état serveur rejoué la met
+      tab.deliver(duel.raceId, (data) => {
+        const { online } = tab, mine = online.pred.cars.find((car) => car.id === tab.player.id);
+        const shown = online.predActive ? { x: mine.x + online.corr.x, z: mine.z + online.corr.z } : null;
+        tab.receiveFrame(data);
+        if (shown && online.predActive) stats[i].errors.push(Math.hypot(shown.x - mine.x, shown.z - mine.z));
+      });
+      steerKeys(tab);
+      tab.updateOnline(dt);
+      if (now - start < 1500) return; // départ arrêté : on mesure en roulant
+      const cars = tab.cars();
+      for (const [kind, car] of [['own', cars.find((c) => c.id === tab.player.id)], ['other', cars.find((c) => c.id !== tab.player.id)]]) {
+        const before = previous[i][kind], step = stats[i][kind];
+        previous[i][kind] = { x: car.x, z: car.z };
+        if (!before || car.speed < 5) continue;
+        const dx = car.x - before.x, dz = car.z - before.z;
+        step.frames++;
+        if (Math.abs(Math.hypot(dx, dz) - car.speed * dt) > 1) step.jumps++; // saut de plus d'un mètre par rapport à sa vitesse
+        if (dx * Math.sin(car.heading) + dz * Math.cos(car.heading) < -0.05) step.back++;
+      }
+    });
+  }
+  const progress = duel.race().cars.map((car) => car.progress);
+  await duel.leave();
+  stats.forEach(({ other, own, errors }, i) => {
+    const sorted = [...errors].sort((a, b) => a - b), p95 = sorted[Math.floor(0.95 * sorted.length)];
+    const name = ['Ana', 'Bao'][i];
+    console.log(`Wi-Fi local, écran de ${name} : autre voiture ${other.jumps} sauts > 1 m et ${other.back} reculs sur ${other.frames} images ; ma voiture ${own.jumps} sauts, ${own.back} reculs, écart de prédiction p95 ${p95.toFixed(2)} m, max ${sorted.at(-1).toFixed(2)} m`);
+    assert(other.frames > 200 && own.frames > 200 && progress.every((p) => p > 50), `les deux voitures roulent (${other.frames} images, progression ${progress.map(Math.round)})`);
+    assert(other.jumps <= 3 && other.back <= 3, `${name} : l'autre voiture ne saute pas (${other.jumps} sauts, ${other.back} reculs)`);
+    assert(own.jumps <= 1 && own.back <= 1, `${name} : ma voiture ne saute ni ne recule (${own.jumps} sauts, ${own.back} reculs)`);
+    assert(p95 < 2 && sorted.at(-1) < 6, `${name} : ma voiture prédite reste près de l'état serveur (p95 ${p95.toFixed(2)} m, max ${sorted.at(-1).toFixed(2)} m)`);
+  });
 }
 
 // ---- Sprints (pistes ouvertes) ----
@@ -1973,6 +2080,7 @@ checkPunctureRule()
   .then(checkCourseOnline)
   .then(checkCourseOnlineCarContact)
   .then(checkOnlineClientContact)
+  .then(checkOnlineWifi)
   .then(checkSprintTracks)
   .then(checkSprintRace)
   .then(checkSprintEnds)

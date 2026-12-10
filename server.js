@@ -307,7 +307,7 @@ function startCourse(room, track, trackWidth, now = Date.now()) {
   const seed = crypto.randomInt(1, 0xffffffff);
   const race = arcade.createArcadeRace({ track, barriers: courseBarriers(track, room.map), drivers, laps: room.laps, trackWidth, seed, difficulty });
   room.course = { raceId: ++courseCounter, race, drivers, seed, difficulty, format: track.closed ? 'circuit' : 'sprint', map: track.map ?? room.map, phase: 'racing', startedAt: now, lastAt: now, nextFrameAt: now, events: [] };
-  for (const player of room.members.values()) player.drive = { seq: -1, input: {}, at: 0, fireCount: 0, swapCount: 0, fireQueue: [], swapQueue: 0 };
+  for (const player of room.members.values()) player.drive = { seq: -1, input: {}, at: 0, fireCount: 0, swapCount: 0, fireQueue: [], swapQueue: 0, appliedSeq: -1, appliedAt: 0 };
   broadcast(room);
 }
 
@@ -371,9 +371,13 @@ function courseInputs(room, now) {
 
 function sendCourseFrame(room, now) {
   const { course } = room;
-  const acks = {};
-  for (const player of room.members.values()) if (player.drive && player.drive.seq >= 0) acks[player.id] = player.drive.seq;
-  const message = `data: ${JSON.stringify({ mode: 'course', kind: 'frame', raceId: course.raceId, serverTime: now, acks, snap: arcade.snapshotArcade(course.race, course.events) })}\n\n`;
+  const acks = {}, ackAt = {};
+  for (const player of room.members.values()) {
+    if (!player.drive || player.drive.seq < 0) continue;
+    acks[player.id] = player.drive.seq;
+    ackAt[player.id] = Math.round(player.drive.appliedAt * 1000) / 1000; // temps de course (s) où l'entrée `acks` a commencé à s'appliquer : le client rejoue la suite
+  }
+  const message = `data: ${JSON.stringify({ mode: 'course', kind: 'frame', raceId: course.raceId, serverTime: now, acks, ackAt, snap: arcade.snapshotArcade(course.race, course.events) })}\n\n`;
   course.events = [];
   for (const player of room.members.values()) player.stream.write(message);
 }
@@ -385,6 +389,9 @@ function courseTick(now = Date.now()) {
     if (!course || course.phase !== 'racing') continue;
     let remaining = Math.min(Math.max(0, now - course.lastAt), courseCatchUpMs) / 1000;
     course.lastAt = now;
+    for (const { drive } of room.members.values()) {
+      if (drive && drive.seq !== drive.appliedSeq) { drive.appliedSeq = drive.seq; drive.appliedAt = course.race.clock - arcade.COUNTDOWN; } // temps de course, négatif pendant le compte à rebours
+    }
     while (remaining > 0 && !course.race.over) {
       const dt = Math.min(remaining, 1 / 60);
       remaining -= dt;

@@ -3558,7 +3558,11 @@ function rebuildMinimap() {
   });
 }
 
+let minimapStamp = 0;
 function drawMinimap(cars) {
+  const stamp = performance.now();
+  if (stamp - minimapStamp < 33) return; // les points avancent de moins d'un pixel entre deux images : 30 Hz suffisent
+  minimapStamp = stamp;
   const context = minimap.getContext('2d');
   context.clearRect(0, 0, minimap.width, minimap.height);
   context.drawImage(minimapTrack, 0, 0);
@@ -3569,9 +3573,10 @@ function drawMinimap(cars) {
   for (const car of cars) {
     context.fillStyle = `#${car.color.toString(16).padStart(6, '0')}`;
     context.beginPath();
-    context.arc(toMinimap(car.x), toMinimap(car.z), car.isPlayer ? 6 : 4, 0, Math.PI * 2);
+    const isPlayer = car.id === ownId;
+    context.arc(toMinimap(car.x), toMinimap(car.z), isPlayer ? 6 : 4, 0, Math.PI * 2);
     context.fill();
-    if (car.isPlayer) {
+    if (isPlayer) {
       context.strokeStyle = '#fff';
       context.lineWidth = 2;
       context.stroke();
@@ -3583,6 +3588,11 @@ const formatTime = (seconds) => `${Math.floor(seconds / 60)}:${(seconds % 60).to
 const typingSpeed = (car, time) => (time > 0 ? Math.round(car.typed / 5 / (time / 60)) : 0);
 const escapeHtml = (text) => text.replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`);
 const cssColor = (color) => `#${color.toString(16).padStart(6, '0')}`;
+
+function setTextIfChanged(target, text) {
+  text = String(text);
+  if (target.textContent !== text) target.textContent = text;
+}
 
 function setHtmlIfChanged(target, html) {
   if (target.dataset.html !== html) {
@@ -3664,6 +3674,7 @@ const online = {
   active: false, raceId: 0, phase: 'lobby', roomId: '', opponents: 'normal', format: 'circuit', laps: 3, maxPlayers: 8,
   pred: null, latest: null, snaps: [], pending: [], recent: [], offset: 0, recvAt: 0, rtt: 0.03, predActive: false, corr: { x: 0, z: 0, h: 0 },
   seq: 0, sentJson: '', sentAt: 0, fireCount: 0, swapCount: 0, fireBack: false, lastInput: null, names: {},
+  history: [], ups: [], delay: 100, delayTarget: 100, carCorr: {}, // entrées envoyées non acquittées, latences montantes, retard d'interpolation (ms), écarts des voitures proches
 };
 const interpDelay = 100;
 // Pose de rendu (arcade.js : rx, rz, rheading, interpolée entre les deux derniers pas fixes) : le temps du rendu elle remplace x/z/heading
@@ -4079,12 +4090,24 @@ const sprintRemaining = (car) => Math.max(0, Math.round((race.finishIndex - race
 function sprintHud(focus, order) {
   element('sprintBar').hidden = false;
   element('bestLap').hidden = true;
-  const dots = race.cars.map((car) => `<b class="${car.id === focus.id ? 'player' : ''}" style="left:${(sprintShare(car) * 100).toFixed(1)}%;background:${cssColor(car.color)}"></b>`).join('');
   const bar = element('sprintBar');
-  bar.querySelector('.fill').style.width = `${sprintShare(focus) * 100}%`;
-  setHtmlIfChanged(bar.querySelector('.dots'), dots);
-  bar.querySelector('.remain').textContent = `${mapName(sceneTrack.map)} · ${focus.finished ? 'ARRIVÉE' : `${sprintRemaining(focus)} m`}`;
-  element('progress').textContent = `${Math.round(sprintShare(focus) * 100)} %`;
+  const fill = `${(sprintShare(focus) * 100).toFixed(1)}%`;
+  const fillElement = bar.querySelector('.fill');
+  if (fillElement.dataset.width !== fill) { fillElement.dataset.width = fill; fillElement.style.width = fill; }
+  // pastilles : construites une fois par jeu de voitures, ensuite seule leur position bouge (au lieu de reconstruire le HTML à chaque image)
+  const dotsElement = bar.querySelector('.dots');
+  const signature = race.cars.map((car) => `${car.id}${car.color}${car.id === focus.id ? 'p' : ''}`).join('|');
+  if (dotsElement.dataset.signature !== signature) {
+    dotsElement.dataset.signature = signature;
+    dotsElement.innerHTML = race.cars.map((car) => `<b class="${car.id === focus.id ? 'player' : ''}" style="background:${cssColor(car.color)}"></b>`).join('');
+  }
+  race.cars.forEach((car, i) => {
+    const left = `${(sprintShare(car) * 100).toFixed(1)}%`;
+    const dot = dotsElement.children[i];
+    if (dot && dot.style.left !== left) dot.style.left = left;
+  });
+  setTextIfChanged(bar.querySelector('.remain'), `${mapName(sceneTrack.map)} · ${focus.finished ? 'ARRIVÉE' : `${sprintRemaining(focus)} m`}`);
+  setTextIfChanged(element('progress'), `${Math.round(sprintShare(focus) * 100)} %`);
 }
 
 function soloHud(focus) {
@@ -4139,6 +4162,14 @@ function soloResults(focus) {
     <tr><td>Épaves · Sorties</td><td colspan="2">${race.stats?.[focus.id]?.wrecks ?? 0} · ${race.stats?.[focus.id]?.offs ?? 0}</td></tr>`);
 }
 
+let leaderboardStamp = 0;
+function leaderboardDue() {
+  const stamp = performance.now();
+  if (stamp - leaderboardStamp < 100) return false; // classement : 10 Hz
+  leaderboardStamp = stamp;
+  return true;
+}
+
 function arcadeHud(focus) {
   const order = arcade.arcadeRanking(race);
   const hud = element('hud');
@@ -4153,16 +4184,16 @@ function arcadeHud(focus) {
   if (race.solo) soloHud(focus);
   element('soloInfo').hidden = !race.solo;
   if (raceSprint()) sprintHud(focus, order);
-  element('position').textContent = order.indexOf(focus) + 1;
-  element('carCount').textContent = `/${race.cars.length}`;
-  if (!raceSprint()) element('progress').textContent = arcadeLapLabel(focus);
-  element('timer').textContent = formatTime(focus.finished ? focus.finishTime : race.time);
+  setTextIfChanged(element('position'), order.indexOf(focus) + 1);
+  setTextIfChanged(element('carCount'), `/${race.cars.length}`);
+  if (!raceSprint()) setTextIfChanged(element('progress'), arcadeLapLabel(focus));
+  setTextIfChanged(element('timer'), formatTime(focus.finished ? focus.finishTime : race.time));
   element('bestLap').hidden = raceSprint();
   element('sprintBar').hidden = !raceSprint();
-  element('bestLap').textContent = `MEILLEUR TOUR ${focus.bestLap === null ? '—' : formatTime(focus.bestLap)}`;
+  setTextIfChanged(element('bestLap'), `MEILLEUR TOUR ${focus.bestLap === null ? '—' : formatTime(focus.bestLap)}`);
   const kmh = Math.round(Math.abs(focus.speed) * 3.6);
-  element('wordsPerMinute').textContent = kmh;
-  element('gauge').querySelector('small').textContent = 'km/h';
+  setTextIfChanged(element('wordsPerMinute'), kmh);
+  setTextIfChanged(element('gauge').querySelector('small'), 'km/h');
   element('speedometer').style.setProperty('--speed', Math.min(1, kmh / (arcade.STYLES[focus.style].top * 3.6)));
   element('speedometer').classList.remove('turbo');
   element('arcadeSlots').hidden = false;
@@ -4198,9 +4229,9 @@ function arcadeHud(focus) {
     banner.classList.add('wide');
     setBanner(race.time < arcadeBanner.until ? arcadeBanner.text : '');
   }
-  setHtmlIfChanged(element('leaderboard'), order.map((car, i) => `<li data-id="${escapeHtml(car.id)}" class="${car.id === ownId ? 'player' : ''}"><b>${i + 1}</b>${colorDot(car)}${escapeHtml(car.name)}<em>${car.finished ? formatTime(car.finishTime) : raceSprint() ? `${Math.round(sprintShare(car) * 100)} %` : `T${Math.min(car.lap, race.laps)}/${race.laps}`}</em></li>`).join(''));
+  if (leaderboardDue()) setHtmlIfChanged(element('leaderboard'), order.map((car, i) => `<li data-id="${escapeHtml(car.id)}" class="${car.id === ownId ? 'player' : ''}"><b>${i + 1}</b>${colorDot(car)}${escapeHtml(car.name)}<em>${car.finished ? formatTime(car.finishTime) : raceSprint() ? `${Math.round(sprintShare(car) * 100)} %` : `T${Math.min(car.lap, race.laps)}/${race.laps}`}</em></li>`).join(''));
   element('leaderboard').classList.remove('selectable');
-  drawMinimap(race.cars.map((car) => ({ ...car, isPlayer: car.id === ownId })));
+  drawMinimap(race.cars);
 
   element('results').hidden = !(race.online ? race.over : focus.finished);
   if (element('results').hidden) return;
@@ -4376,7 +4407,7 @@ function updateHud(focus) {
   announceCountdown();
   announceRaceEvents(focus, order.indexOf(focus) + 1);
   setHtmlIfChanged(element('leaderboard'), order.map((car, i) => `<li data-id="${escapeHtml(car.id)}" class="${car.id === ownId ? 'player' : ''} ${car.penalty > 0 ? 'punctured' : ''} ${car === focus && focus.id !== ownId ? 'watched' : ''}"><b>${i + 1}</b>${colorDot(car)}${escapeHtml(car.name)}${turboLevel(car) > 0 ? ' 🔥' : ''}<em>${car.finished ? formatTime(car.finishTime) : completion(car)}${car.unranked ? ' · non classé' : ''}</em></li>`).join(''));
-  drawMinimap(race.cars.map((car) => ({ ...car, isPlayer: car.id === ownId })));
+  drawMinimap(race.cars);
 
   element('leaderboard').classList.toggle('selectable', focus.id !== ownId);
   element('results').hidden = !focus.finished || focus.id !== ownId;
@@ -5036,7 +5067,7 @@ function startOnlineRace(data) {
   race = make();
   Object.assign(race, { arcade: true, online: true, startAt: 1, text: '', stats: Object.fromEntries(race.cars.map((car) => [car.id, { wrecks: 0, hits: 0, offs: 0 }])) });
   for (const driver of drivers) online.names[driver.id] = driver.name;
-  Object.assign(online, { pred: make(), raceId: info.raceId, phase: 'racing', latest: null, snaps: [], pending: [], recent: [], predActive: false, corr: { x: 0, z: 0, h: 0 }, seq: 0, sentJson: '', sentAt: 0, fireCount: 0, swapCount: 0, fireBack: false, lastInput: null });
+  Object.assign(online, { pred: make(), raceId: info.raceId, phase: 'racing', latest: null, snaps: [], pending: [], recent: [], predActive: false, corr: { x: 0, z: 0, h: 0 }, seq: 0, sentJson: '', sentAt: 0, fireCount: 0, swapCount: 0, fireBack: false, lastInput: null, history: [], ups: [], delay: interpDelay, delayTarget: interpDelay, carCorr: {} });
   carViews = race.cars.map(buildCarView);
   feedback = { level: 0, place: null, placeAt: 0 };
   Object.assign(arcadeBanner, { text: '', until: 0 });
@@ -5050,28 +5081,40 @@ function startOnlineRace(data) {
   cameraNeedsSnap = true;
 }
 
-function receiveFrame({ serverTime, snap }) {
+function receiveFrame({ snap, acks = {}, ackAt = {} }) {
   const now = Date.now();
-  online.recent.push(serverTime - now);
+  // axe du temps de simulation (ms) : celui où les positions sont exactes ; l'heure d'envoi du serveur s'en écarte de ±8 ms d'une trame à l'autre
+  const t = (snap.started ? snap.time + arcade.COUNTDOWN : arcade.COUNTDOWN - snap.countdown) * 1000;
+  online.recent.push(t - now);
   if (online.recent.length > 40) online.recent.shift();
   online.offset = Math.max(...online.recent);
+  // retard d'interpolation : une trame plus le pire retard récent (rafales du Wi-Fi), pour que la trame suivante soit déjà là quand on l'affiche
+  online.delayTarget = clamp(60 + online.offset - Math.min(...online.recent), interpDelay, 400);
   online.pending.push(...snap.events);
-  online.snaps.push({ t: serverTime, cars: new Map(snap.cars.map((car) => [car.id, car])) });
+  online.snaps.push({ t, cars: new Map(snap.cars.map((car) => [car.id, car])) });
   if (online.snaps.length > 30) online.snaps.shift();
   const own = online.pred.cars.find((car) => car.id === ownId);
   const before = own && online.predActive ? { x: own.x, z: own.z, heading: own.heading } : null;
+  const at = online.pred.time, was = online.latest && online.predActive ? presentCars(online.latest, at) : [];
   arcade.applyArcadeSnapshot(race, snap);
   arcade.applyArcadeSnapshot(online.pred, snap);
   online.latest = snap;
   online.recvAt = now;
+  online.pred.acc = 0; // l'instantané tombe sur un pas fixe : un reste d'accumulateur décalerait la prédiction de jusqu'à un pas
+  // voitures proches montrées au présent : l'écart entre l'ancienne et la nouvelle extrapolation au même instant se résorbe en douceur
+  for (const car of presentCars(snap, at)) {
+    const old = was.find((other) => other.id === car.id), c = online.carCorr[car.id] || { x: 0, z: 0 };
+    const ex = old ? old.x - car.x + c.x : 0, ez = old ? old.z - car.z + c.z : 0;
+    online.carCorr[car.id] = Math.hypot(ex, ez) <= 6 ? { x: ex, z: ez } : { x: 0, z: 0 };
+  }
   const mine = online.pred.cars.find((car) => car.id === ownId);
   if (!mine || !snap.started || snap.over || mine.wrecked || mine.finished) {
     online.predActive = false;
     online.corr = { x: 0, z: 0, h: 0 };
     return;
   }
-  // l'état serveur a l'âge d'un aller-retour : on l'avance de ce délai avec la dernière entrée, puis on mesure l'écart avec la voiture prédite
-  arcade.predictArcadeCar(online.pred, ownId, online.lastInput || {}, Math.min(0.3, online.rtt), presentCars(snap, online.pred.time));
+  // l'état serveur est passé : on rejoue mes entrées jusqu'au présent, puis on mesure l'écart avec la voiture prédite
+  replayOwn(snap, acks[ownId], ackAt[ownId]);
   const corr = online.corr;
   const ex = before ? before.x - mine.x + corr.x : 0, ez = before ? before.z - mine.z + corr.z : 0;
   online.corr = before && Math.hypot(ex, ez) <= 6 ? { x: ex, z: ez, h: angleDelta(before.heading, mine.heading) + corr.h } : { x: 0, z: 0, h: 0 };
@@ -5092,7 +5135,7 @@ function sampleCar(id, time) {
     return { ...a, x: a.x + Math.sin(a.heading) * a.speed * dt, z: a.z + Math.cos(a.heading) * a.speed * dt };
   }
   if (Math.hypot(next.x - a.x, next.z - a.z) > 20) return next;
-  const f = clamp((time - list[index].t) / (list[index + 1].t - list[index].t), 0, 1);
+  const f = clamp((time - list[index].t) / Math.max(1, list[index + 1].t - list[index].t), 0, 1);
   const mix = (u, v) => u + (v - u) * f;
   return { x: mix(a.x, next.x), z: mix(a.z, next.z), heading: a.heading + angleDelta(next.heading, a.heading) * f, speed: mix(a.speed, next.speed), lateralSpeed: mix(a.lateralSpeed, next.lateralSpeed), steer: mix(a.steer, next.steer) };
 }
@@ -5100,7 +5143,7 @@ function sampleCar(id, time) {
 // Les autres voitures au temps de ma voiture prédite, extrapolées depuis l'instantané `snap` : obstacles de ma prédiction (sinon elle les traverse
 // jusqu'au prochain instantané) et pose des voitures proches de moi (montrées sinon ~interpDelay + latence dans le passé, mètres en arrière au contact).
 function presentCars(snap, time) {
-  const dt = clamp(time - snap.time, 0, 0.3);
+  const dt = clamp(time - snap.time, 0, 0.5);
   const present = [];
   for (const car of snap.cars) {
     const style = carNamed(car.id)?.style;
@@ -5109,6 +5152,36 @@ function presentCars(snap, time) {
     present.push({ ...car, style, x: car.x + (car.speed * s - car.lateralSpeed * c) * dt, z: car.z + (car.speed * c + car.lateralSpeed * s) * dt });
   }
   return present;
+}
+
+// Avance ma voiture prédite de dt s avec une entrée, par tranches de 0,1 s (arcade tronque un pas plus long).
+function advanceOwn(input, dt, others) {
+  for (let left = dt; left > 1e-6; left -= 0.1) arcade.predictArcadeCar(online.pred, ownId, input, Math.min(0.1, left), others);
+}
+
+// Ma voiture au présent depuis l'état serveur : l'entrée acquittée `ack` s'applique depuis `ackAt` (temps de course), les suivantes, encore en route,
+// à l'heure où le serveur les appliquera : envoi + latence montante, la plus courte mesurée récemment (stable malgré la gigue). Le présent est
+// l'heure où une entrée envoyée maintenant s'appliquerait : il ne dépend pas de l'âge de l'instantané, qu'une rafale du Wi-Fi fait varier de 300 ms.
+function replayOwn(snap, ack, ackAt) {
+  const others = presentCars(snap, snap.time);
+  const index = online.history.findIndex((entry) => entry.seq === ack);
+  if (index < 0 || ackAt === undefined) { advanceOwn(online.lastInput || {}, Math.min(0.3, online.rtt), others); return; }
+  online.history = online.history.slice(index);
+  const [first, ...next] = online.history;
+  if (first.ackAt !== ackAt) {
+    first.ackAt = ackAt;
+    online.ups.push(ackAt - first.at);
+    if (online.ups.length > 40) online.ups.shift();
+  }
+  const up = Math.min(...online.ups), present = Math.min(Date.now() / 1000 + up, snap.time + 0.5);
+  let t = snap.time, input = first.input;
+  for (const entry of next) {
+    const start = clamp(entry.at + up, t, present);
+    advanceOwn(input, start - t, others);
+    t = start;
+    input = entry.input;
+  }
+  advanceOwn(input, present - t, others);
 }
 
 function sendDrive() {
@@ -5122,6 +5195,8 @@ function sendDrive() {
   if (json === online.sentJson && now - online.sentAt < 250) return;
   online.sentJson = json;
   online.sentAt = now;
+  online.history.push({ seq: online.seq, input: online.lastInput, at: Date.now() / 1000 });
+  if (online.history.length > 200) online.history.shift();
   fetch('/drive', { method: 'POST', body: JSON.stringify({ token: ownToken, seq: online.seq++, input }) })
     .then(() => { online.rtt += ((performance.now() - now) / 1000 - online.rtt) * 0.2; }, () => {});
 }
@@ -5135,7 +5210,8 @@ function updateOnline(dt) {
   if (latest.started) race.time = latest.time + elapsed;
   else race.countdown = Math.max(0.001, latest.countdown - elapsed);
   carViews = carViews.filter((view) => race.cars.includes(view.car) || (removeCarView(view), false));
-  const time = Date.now() + online.offset - interpDelay;
+  online.delay += clamp(online.delayTarget - online.delay, -100 * dt, 300 * dt); // suit la gigue sans saut : l'affichage des autres ralentit ou accélère de 30 % au plus
+  const time = Date.now() + online.offset - online.delay;
   const mine = online.predActive ? online.pred.cars.find((car) => car.id === ownId) : null;
   const own = ownCar();
   const others = own && mine ? presentCars(latest, online.pred.time) : [];
@@ -5145,13 +5221,16 @@ function updateOnline(dt) {
     online.corr.x *= k; online.corr.z *= k; online.corr.h *= k;
     Object.assign(own, { x: (mine.rx ?? mine.x) + online.corr.x, z: (mine.rz ?? mine.z) + online.corr.z, heading: (mine.rheading ?? mine.heading) + online.corr.h, speed: mine.speed, lateralSpeed: mine.lateralSpeed, steer: mine.steer });
   }
+  const fade = Math.exp(-10 * dt);
+  for (const c of Object.values(online.carCorr)) { c.x *= fade; c.z *= fade; }
   for (const car of race.cars) {
     if (car.id === ownId && mine) continue;
     const state = sampleCar(car.id, time);
     if (!state) continue;
     // Près de ma voiture, l'autre est montrée au même temps qu'elle (pleinement sous 15 m, plus du tout au-delà de 30 m) : le contact se voit là où il a lieu.
     const now = others.find((other) => other.id === car.id);
-    const near = now ?? state, w = now ? clamp((30 - Math.hypot(now.x - own.x, now.z - own.z)) / 15, 0, 1) : 0;
+    const c = online.carCorr[car.id] || { x: 0, z: 0 };
+    const near = now ? { x: now.x + c.x, z: now.z + c.z, heading: now.heading } : state, w = now ? clamp((30 - Math.hypot(now.x - own.x, now.z - own.z)) / 15, 0, 1) : 0;
     Object.assign(car, { x: state.x + (near.x - state.x) * w, z: state.z + (near.z - state.z) * w, heading: state.heading + angleDelta(near.heading, state.heading) * w, speed: state.speed, lateralSpeed: state.lateralSpeed, steer: state.steer });
   }
   sendDrive();
