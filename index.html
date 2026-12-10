@@ -247,6 +247,14 @@ function watchFrameRate(rawDt, elapsed) {
   #colorChoices button.selected { transform: scale(1.08); border-color: #fff; }
   #mapChoices, #hostMaps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
   .mapCard { display: flex; flex-direction: column; gap: 6px; padding: 6px; border-radius: var(--radius); text-align: center; }
+  #mapChoices { grid-template-columns: repeat(12, minmax(0, 1fr)); }
+  #mapChoices > .mapCard { grid-column: span 4; }
+  #mapChoices > .mapCard.real { grid-column: span 3; }
+  .mapGroupLabel { grid-column: 1 / -1; font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
+  #mapChoices:not(.sprint) :is(.real, .mapGroupLabel), #menuPanel:not(.mode-course) #mapChoices :is(.real, .mapGroupLabel) { display: none; }
+  #courseHost [data-setting=map] { flex-wrap: wrap; }
+  #courseHost [data-setting=map] button { flex: 1 1 30%; }
+  #courseHost [data-setting=map] button[hidden] { display: none; }
   .mapCard::before { content: ""; display: block; height: 44px; border-radius: 4px; background: var(--thumb); }
   [data-map="foret"] { --thumb: radial-gradient(circle at 80% 24%, #fff1c4 0 8%, transparent 9%), linear-gradient(180deg, transparent 52%, #1d4a2c 52%) , linear-gradient(180deg, #a9c9d8, #5f9a6e 60%); }
   [data-map="ville"] { --thumb: repeating-linear-gradient(90deg, #35425c 0 9px, #2a3550 9px 13px) bottom / 100% 62% no-repeat, linear-gradient(180deg, #8fa8cc, #cdd7e6); }
@@ -295,8 +303,15 @@ function watchFrameRate(rawDt, elapsed) {
   #menuPanel.mode-course #mapChoices { gap: 6px; }
   #menuPanel.mode-course .mapCard { flex-direction: row; align-items: center; justify-content: center; gap: 8px; padding: 5px 8px; font-size: 15px; letter-spacing: .04em; }
   #menuPanel.mode-course .mapCard::before { width: 26px; height: 18px; flex: none; }
+  #menuPanel.mode-course .mapCard.real { padding: 3px 4px; gap: 4px; font-size: 11px; letter-spacing: 0; line-height: 1.1; }
+  #menuPanel.mode-course .mapCard.real::before { width: 30px; height: 22px; }
+  #menuPanel.mode-course #mapPicker { display: grid; grid-template-columns: auto 1fr; align-items: center; column-gap: 12px; row-gap: 4px; }
+  #menuPanel.mode-course #mapChoices { grid-column: 1 / -1; }
+  #menuPanel.mode-course #controlsList { grid-template-columns: 1fr 1fr 1fr; gap: 2px 8px; font-size: 13px; }
+  #menuPanel.mode-course #controlsList kbd { height: 20px; min-width: 20px; }
+  .mapGroupLabel { font-size: 10px; line-height: 1; }
   #formatRow { display: flex; align-items: center; gap: 10px; }
-  #formatChoices { flex: none; width: 190px; }
+  #formatChoices { flex: none; width: 170px; }
   #formatChoices button { padding: 5px 4px; font-size: 14px; }
   #formatHint { font-size: 13px; font-weight: 500; line-height: 1.2; color: var(--muted); }
   .seg.dim { opacity: .4; }
@@ -577,6 +592,8 @@ function watchFrameRate(rawDt, elapsed) {
       <li>Pas du T-Rex : « GiantStompFootsteps », RobHorror240 (Freesound) · <a href="https://freesound.org/people/RobHorror240/sounds/622737/" target="_blank" rel="noopener">freesound.org</a></li>
       <li>Rugissement du T-Rex : « T-rex Calls », CaveboyTup (OpenGameArt) · <a href="https://opengameart.org/content/t-rex-calls" target="_blank" rel="noopener">opengameart.org</a></li>
     </ul>
+    <h3>TRACÉS DES ROUTES RÉELLES</h3>
+    <ul><li id="osmCredit"></li></ul>
     <h3>ANIMATIONS</h3>
     <ul><li>Adobe Mixamo</li></ul>
     <button autofocus>Fermer</button>
@@ -1291,10 +1308,11 @@ function buildBuildings() {
   const walls = [['brick_wall_001', 1.6], ['concrete_tile_facade', 4]].map(([surface, tile]) => ({ surface, tile, geometries: [] }));
   const windows = [];
   const sampleLength = sceneTrack.length / sceneTrack.points.length;
+  const sparseCity = sceneTrack.map === 'mulholland'; // crêtes de Los Angeles : maisons plus espacées, une seule rangée
   const corner = (x, z, heading) => [x * Math.cos(heading) + z * Math.sin(heading), -x * Math.sin(heading) + z * Math.cos(heading)];
 
   for (const side of [-1, 1]) {
-    for (const row of [0, 1]) {
+    for (const row of sparseCity ? [0] : [0, 1]) {
       for (let index = Math.floor(Math.random() * 20); index < sceneTrack.points.length;) {
         const width = (4 + Math.floor(Math.random() * 5)) * facadeCell;
         const depth = row ? 16 + Math.random() * 8 : 12 + Math.random() * 6;
@@ -1305,7 +1323,7 @@ function buildBuildings() {
         const centerX = sceneTrack.points[anchor].x - sceneTrack.tangents[anchor].z * offset;
         const centerZ = sceneTrack.points[anchor].z + sceneTrack.tangents[anchor].x * offset;
         const heading = Math.atan2(sceneTrack.tangents[anchor].x, sceneTrack.tangents[anchor].z);
-        index += step + 1 + Math.floor(Math.random() * 3);
+        index += step + 1 + Math.floor(Math.random() * 3) + (sparseCity ? 8 + Math.floor(Math.random() * 14) : 0);
         const footprint = [[-1, -1], [-1, 1], [1, -1], [1, 1], [0, 0]].map(([dx, dz]) => {
           const [x, z] = corner(dx * depth / 2, dz * width / 2, heading);
           return [centerX + x, centerZ + z];
@@ -1473,7 +1491,8 @@ let sceneKey = '';
 const trackKey = (name, format) => `${name}|${format === 'sprint' ? 'sprint' : 'circuit'}`;
 const trackFor = (name, format) => (format === 'sprint' ? buildSprint(name) : track);
 function applyMap(name, format = 'circuit') {
-  const map = maps[name];
+  if (format !== 'sprint') name = mapStyle(name); // une carte réelle n'existe qu'en sprint
+  const map = maps[mapStyle(name)];
   if (!map || trackKey(name, format) === sceneKey) return;
   sceneKey = trackKey(name, format);
   sceneTrack = trackFor(name, format);
@@ -1708,9 +1727,18 @@ function cutOutMaterials(model, alphaTest = 0.5) {
   return model;
 }
 
-let chosenMap = 'foret';
+const mapEntry = (id) => trackMaps.find((entry) => entry.id === id) || trackMaps[0];
+const mapStyle = (id) => mapEntry(id).style; // ambiance (sol, ciel, décor...) d'une carte : une carte réelle emprunte celle de son style
+const mapName = (id) => mapEntry(id).label;
+const mapTitle = (id) => [...new Set([mapEntry(id).label, mapEntry(id).place])].filter(Boolean).join(' · ');
+let chosenMap = 'foret'; // carte du circuit et de Dactylo : toujours une carte de base
 try { chosenMap = localStorage.getItem('map') || chosenMap; } catch {}
 if (!maps[chosenMap]) chosenMap = 'foret';
+let courseFormat = 'circuit';
+try { courseFormat = localStorage.getItem('courseFormat') === 'sprint' ? 'sprint' : 'circuit'; } catch {}
+let sprintMap = chosenMap; // carte du sprint : l'une des 7
+try { const saved = localStorage.getItem('sprintMap'); if (trackMaps.some((entry) => entry.id === saved)) sprintMap = saved; } catch {}
+const courseMap = () => (courseFormat === 'sprint' ? sprintMap : chosenMap);
 const chosenMapData = maps[chosenMap];
 
 const modelCache = new Map(); // nom -> promesse du glTF ; les clones se font à part (cloneSkinned, clone)
@@ -2921,8 +2949,38 @@ function chooseSkin(choice) {
 }
 
 
+// Silhouette du tracé d'une carte réelle (calculée une fois), en image pour la puce.
+function trackSilhouette(id) {
+  const { points } = buildSprint(id);
+  const xs = points.map((point) => point.x), zs = points.map((point) => point.z);
+  const [x0, x1, z0, z1] = [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)];
+  const width = 56, height = 40, pad = 4;
+  const scale = Math.min((width - 2 * pad) / (x1 - x0 || 1), (height - 2 * pad) / (z1 - z0 || 1));
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext('2d');
+  context.strokeStyle = '#ff9a4a';
+  context.lineWidth = 3;
+  context.lineJoin = context.lineCap = 'round';
+  context.beginPath();
+  for (const point of points) context.lineTo(width / 2 + (point.x - (x0 + x1) / 2) * scale, height / 2 + (point.z - (z0 + z1) / 2) * scale);
+  context.stroke();
+  return canvas.toDataURL();
+}
+const realMaps = trackMaps.filter((entry) => entry.kind === 'reel');
+const silhouettes = Object.fromEntries(realMaps.map((entry) => [entry.id, trackSilhouette(entry.id)]));
+function realMapButtons(attribute) {
+  return realMaps.map((entry) => `<button type="button" class="mapCard real" title="${escapeHtml(`${entry.label} · ${entry.place}`)}" ${attribute}="${entry.id}" style="--thumb:url(${silhouettes[entry.id]}) center / contain no-repeat, #232a3a">${escapeHtml(entry.label)}</button>`).join('');
+}
+element('mapChoices').insertAdjacentHTML('beforeend', `<div class="mapGroupLabel" id="realCaption">Routes réelles</div>${realMapButtons('data-map')}`);
+element('mapChoices').insertAdjacentHTML('afterbegin', '<div class="mapGroupLabel" id="classicCaption">Classiques</div>');
+const hostMapSeg = element('courseHost').querySelector('[data-setting=map]');
+hostMapSeg.insertAdjacentHTML('beforeend', realMaps.map((entry) => `<button type="button" class="real" data-value="${entry.id}">${escapeHtml(entry.label)}</button>`).join(''));
+
 function showMapChoices() {
-  for (const button of element('mapChoices').children) markSelected(button, button.dataset.map === chosenMap);
+  const sprintMenu = courseFormat === 'sprint' && element('menuPanel').classList.contains('mode-course');
+  for (const button of element('mapChoices').querySelectorAll('button')) markSelected(button, button.dataset.map === (sprintMenu ? sprintMap : chosenMap));
   showChoiceSummary();
 }
 
@@ -2930,10 +2988,17 @@ showMapChoices();
 element('mapChoices').addEventListener('click', (event) => {
   const button = event.target.closest('button');
   if (!button) return;
-  chosenMap = button.dataset.map;
-  try { localStorage.setItem('map', chosenMap); } catch {}
-  showMapChoices();
-  applyMap(chosenMap);
+  const sprintMenu = courseFormat === 'sprint' && element('menuPanel').classList.contains('mode-course');
+  if (sprintMenu) {
+    sprintMap = button.dataset.map;
+    try { localStorage.setItem('sprintMap', sprintMap); } catch {}
+  }
+  if (mapEntry(button.dataset.map).kind === 'base') {
+    chosenMap = button.dataset.map;
+    try { localStorage.setItem('map', chosenMap); } catch {}
+  }
+  showCourseFormat();
+  applyMap(mapStyle(button.dataset.map));
 });
 
 // Saisie du texte personnalisé, commune au menu (solo) et à la fenêtre de l'hôte.
@@ -3032,6 +3097,7 @@ function setMenuMode(mode, { focus = true } = {}) {
   const panel = element('menuPanel');
   panel.classList.remove('mode-accueil', 'mode-dactylo', 'mode-course');
   panel.classList.add(`mode-${mode}`);
+  showMapChoices();
   element('modeTitle').textContent = mode === 'course' ? 'COURSE' : 'DACTYLO';
   element('modeTagline').textContent = mode === 'course' ? 'Pilotez au clavier, ramassez des bonus. 3 tours.' : "Mort subite en réseau : une faute de frappe, c'est la crevaison.";
   // Course : plus d'onglets, voiture / couleur / carte visibles ensemble ; Dactylo : l'onglet actif reprend la main.
@@ -3051,6 +3117,7 @@ element('backButton').addEventListener('click', () => setMenuMode('accueil'));
 try { setMenuMode(localStorage.getItem('menuMode') || 'accueil', { focus: false }); } catch { setMenuMode('accueil', { focus: false }); }
 
 const credits = element('credits');
+element('osmCredit').textContent = `Tracés des routes réelles : ${(trackMaps.find((entry) => entry.source) || {}).source || ''}`;
 element('creditsButton').addEventListener('click', () => credits.showModal());
 credits.addEventListener('click', (event) => { if (event.target === credits) credits.close(); });
 
@@ -3193,7 +3260,7 @@ function sprintHud(focus, order) {
   const bar = element('sprintBar');
   bar.querySelector('.fill').style.width = `${sprintShare(focus) * 100}%`;
   setHtmlIfChanged(bar.querySelector('.dots'), dots);
-  bar.querySelector('.remain').textContent = focus.finished ? 'ARRIVÉE' : `${sprintRemaining(focus)} m`;
+  bar.querySelector('.remain').textContent = `${mapName(sceneTrack.map)} · ${focus.finished ? 'ARRIVÉE' : `${sprintRemaining(focus)} m`}`;
   element('progress').textContent = `${Math.round(sprintShare(focus) * 100)} %`;
 }
 
@@ -3237,7 +3304,7 @@ function soloResults(focus) {
   element('resultTitle').innerHTML = race.newRecord ? '<span>NOUVEAU RECORD !</span>' : 'COURSE TERMINÉE';
   const best = (value) => (value === null || value === undefined ? '—' : formatTime(value));
   if (raceSprint()) {
-    setHtmlIfChanged(element('resultRows'), `<tr><th></th><th>CETTE COURSE</th><th>RECORD</th></tr>
+    setHtmlIfChanged(element('resultRows'), `<tr><th>${escapeHtml(mapTitle(sceneTrack.map))}</th><th>CETTE COURSE</th><th>RECORD</th></tr>
       <tr class="player"><td>Temps</td><td>${formatTime(focus.finishTime)}</td><td>${race.newRecord || !record ? best(focus.finishTime) : best(record.total)}</td></tr>
       <tr><td>Écart au record</td><td colspan="2">${record ? formatGap(focus.finishTime - record.total) : '—'}</td></tr>`);
     return;
@@ -3314,7 +3381,7 @@ function arcadeHud(focus) {
   if (race.solo) return soloResults(focus);
   const place = order.indexOf(focus) + 1;
   element('resultTitle').innerHTML = !ownCar() ? 'COURSE TERMINÉE' : place === 1 ? '<span>VICTOIRE</span>' : `${place}<span>e</span> PLACE`;
-  setHtmlIfChanged(element('resultRows'), `<tr><th></th><th>PILOTE</th><th>TEMPS</th><th>${raceSprint() ? 'ÉCART' : 'MEILLEUR TOUR'}</th><th>ÉPAVES</th><th>COUPS</th></tr>${order.map((car, i) => `<tr class="${car.id === ownId ? 'player' : ''}"><td>${car.finished && medals[i] ? medals[i] : i + 1}</td><td>${colorDot(car)}${escapeHtml(car.name)}</td><td>${car.finished ? formatTime(car.finishTime) : '—'}</td><td>${raceSprint() ? (car.finished && order[0].finished ? (i ? `+${(car.finishTime - order[0].finishTime).toFixed(2).replace('.', ',')} s` : '—') : '—') : car.bestLap === null ? '—' : formatTime(car.bestLap)}</td><td>${race.stats[car.id].wrecks}</td><td>${race.stats[car.id].hits}</td></tr>`).join('')}`);
+  setHtmlIfChanged(element('resultRows'), `<tr><th>${raceSprint() ? escapeHtml(mapTitle(sceneTrack.map)) : ''}</th><th>PILOTE</th><th>TEMPS</th><th>${raceSprint() ? 'ÉCART' : 'MEILLEUR TOUR'}</th><th>ÉPAVES</th><th>COUPS</th></tr>${order.map((car, i) => `<tr class="${car.id === ownId ? 'player' : ''}"><td>${car.finished && medals[i] ? medals[i] : i + 1}</td><td>${colorDot(car)}${escapeHtml(car.name)}</td><td>${car.finished ? formatTime(car.finishTime) : '—'}</td><td>${raceSprint() ? (car.finished && order[0].finished ? (i ? `+${(car.finishTime - order[0].finishTime).toFixed(2).replace('.', ',')} s` : '—') : '—') : car.bestLap === null ? '—' : formatTime(car.bestLap)}</td><td>${race.stats[car.id].wrecks}</td><td>${race.stats[car.id].hits}</td></tr>`).join('')}`);
 }
 
 const bonusInfo = { nitro: ['🔥', 'Nitro'], bouclier: ['🛡️', 'Bouclier'], reparation: ['🔧', 'Réparation'], mine: ['💣', 'Mine'], fusee: ['🚀', 'Fusée'], onde: ['🌀', 'Onde'] };
@@ -3510,7 +3577,7 @@ function updateHostControls(visible, raceExists) {
   for (const button of element('punctureModes').querySelectorAll('button')) markSelected(button, button.dataset.mode === punctureMode);
   element('punctureHint').hidden = punctureMode !== 'rattrapage';
   element('punctureHint').textContent = `1er : ${catchUpMaxSeconds} s → dernier : 0 s`;
-  for (const button of element('hostMaps').querySelectorAll('button')) markSelected(button, maps[button.dataset.map] === activeMap);
+  for (const button of element('hostMaps').querySelectorAll('button')) markSelected(button, mapStyle(button.dataset.map) === online.map);
   element('startButton').hidden = !isHost;
   element('startButton').textContent = raceExists ? 'Relancer la course' : 'Lancer la course';
   if (isHost) element('startHint').textContent = raceExists ? 'Entrée pour relancer, quand tous les pilotes ont fini' : 'Entrée pour lancer la course pour tout le monde';
@@ -4235,6 +4302,7 @@ function updateCourseHost() {
     button.disabled = !isHost || (button.parentElement.dataset.setting === 'laps' && online.format === 'sprint');
   }
   box.querySelector('[data-setting=laps]').classList.toggle('dim', online.format === 'sprint');
+  for (const button of box.querySelectorAll('[data-setting=map] .real')) button.hidden = online.format !== 'sprint';
   element('courseLaunch').hidden = !isHost;
   element('courseHint').hidden = isHost;
   element('courseHint').textContent = `En attente de ${host ? host.name : 'l’hôte'}…`;
@@ -4261,11 +4329,14 @@ element('resultRestart').addEventListener('click', (event) => {
   event.currentTarget.blur();
 });
 
-let courseFormat = 'circuit';
-try { courseFormat = localStorage.getItem('courseFormat') === 'sprint' ? 'sprint' : 'circuit'; } catch {}
 function showCourseFormat() {
   for (const button of element('formatChoices').children) markSelected(button, button.dataset.format === courseFormat);
-  element('formatHint').textContent = courseFormat === 'sprint' ? 'Sprint · d\'un point à l\'autre, ~50 s' : 'Circuit · 3 tours';
+  const entry = mapEntry(sprintMap);
+  element('formatHint').textContent = courseFormat === 'sprint' ? '~50 s' : '3 tours';
+  element('classicCaption').textContent = courseFormat === 'sprint' ? 'Classiques · sprint d\'un point à l\'autre' : '';
+  element('realCaption').textContent = entry.kind === 'reel' ? `Routes réelles · ${entry.label}, ${entry.place} · © OpenStreetMap` : 'Routes réelles · © OpenStreetMap';
+  element('mapChoices').classList.toggle('sprint', courseFormat === 'sprint');
+  showMapChoices();
 }
 showCourseFormat();
 element('formatChoices').addEventListener('click', (event) => {
@@ -4273,6 +4344,12 @@ element('formatChoices').addEventListener('click', (event) => {
   if (!button) return;
   courseFormat = button.dataset.format;
   try { localStorage.setItem('courseFormat', courseFormat); } catch {}
+  // une carte réelle n'existe qu'en sprint : le circuit reprend sa carte de style
+  if (courseFormat === 'circuit' && mapEntry(sprintMap).kind === 'reel') {
+    chosenMap = mapStyle(sprintMap);
+    try { localStorage.setItem('map', chosenMap); } catch {}
+    applyMap(chosenMap);
+  }
   showCourseFormat();
   button.blur();
 });
@@ -4295,7 +4372,7 @@ const arcadeBotNames = ['Léo Marchetti', 'Inès Duval', 'Tomás Ribeiro', 'Yuki
 const shuffled = (list) => list.map((item) => [Math.random(), item]).sort((a, b) => a[0] - b[0]).map(([, item]) => item);
 
 // Records du contre-la-montre : meilleur temps total et meilleur tour, par piste et par véhicule.
-const recordKey = () => `${raceSprint() ? 'sprint:' : ''}${chosenMap}|${skin.model}`;
+const recordKey = () => `${raceSprint() ? `sprint:${sprintMap}` : chosenMap}|${skin.model}`;
 function loadRecord() {
   try { return JSON.parse(localStorage.getItem('arcadeRecords'))?.[recordKey()] || null; } catch { return null; }
 }
@@ -4353,13 +4430,13 @@ async function withTrackLoading(map, format, work) {
 
 function startArcade() {
   const format = courseFormat;
-  withTrackLoading(chosenMap, format, () => launchArcade(format));
+  withTrackLoading(courseMap(), format, () => launchArcade(format));
 }
 
 function launchArcade(format) {
   if (!sound) startEngineSound();
   resetRace();
-  applyMap(chosenMap, format);
+  applyMap(courseMap(), format);
   element('menu').hidden = true;
   document.activeElement.blur();
   element('connection').textContent = '';
@@ -4394,7 +4471,7 @@ async function refreshRooms() {
       const openRooms = allRooms.filter((room) => room.mode !== 'course');
       const courseRooms = allRooms.filter((room) => room.mode === 'course');
       setHtmlIfChanged(element('courseRoomList'), courseRooms.length
-        ? courseRooms.map((room) => `<div class="room"><span>Course de ${escapeHtml(room.host)}<em>${room.format === 'sprint' ? 'Sprint · ' : ''}${room.players}/${room.maxPlayers} · ${room.full ? 'pleine' : room.racing ? 'en course' : 'en attente'}</em></span><button value="${escapeHtml(room.id)}" ${room.full ? 'disabled' : ''}>${room.full ? 'Pleine' : room.racing ? 'Regarder' : 'Rejoindre'}</button></div>`).join('')
+        ? courseRooms.map((room) => `<div class="room"><span>Course de ${escapeHtml(room.host)}<em>${room.format === 'sprint' ? `Sprint · ${escapeHtml(mapName(room.map))} · ` : ''}${room.players}/${room.maxPlayers} · ${room.full ? 'pleine' : room.racing ? 'en course' : 'en attente'}</em></span><button value="${escapeHtml(room.id)}" ${room.full ? 'disabled' : ''}>${room.full ? 'Pleine' : room.racing ? 'Regarder' : 'Rejoindre'}</button></div>`).join('')
         : '<div class="hint">Aucune course en ligne ouverte.</div>');
       setHtmlIfChanged(element('roomList'), openRooms.length
         ? openRooms.map((room) => `<div class="room"><span>Course de ${escapeHtml(room.host)}<em>${room.players}/${room.maxPlayers} · ${room.full ? 'pleine' : room.racing ? 'en course' : 'en attente'}</em></span><button value="${escapeHtml(room.id)}" ${room.full ? 'disabled' : ''}>${room.full ? 'Pleine' : room.racing ? 'Regarder' : 'Rejoindre'}</button></div>`).join('')

@@ -126,6 +126,7 @@ function openRooms() {
     players: room.members.size,
     mode: room.mode,
     format: room.format,
+    map: room.map,
     maxPlayers: capacityOf(room),
     full: room.members.size >= capacityOf(room),
     racing: room.mode === 'course' ? !canStartCourse(room) : Boolean(room.race) && !canStartRace(room),
