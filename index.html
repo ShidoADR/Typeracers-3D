@@ -273,13 +273,13 @@ function watchFrameRate(rawDt, elapsed) {
   #levelChoices button:hover { background: rgba(255, 255, 255, .18); }
   #levelChoices button.selected { background: rgba(255, 122, 26, .2); box-shadow: 0 0 0 1px var(--accent); }
   #controls { display: flex; flex-direction: column; gap: 6px; }
-  #controlsList, #keysList { list-style: none; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 5px 14px; font-size: 14px; font-weight: 500; }
+  #controlsList, #keysList { list-style: none; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 3px 14px; font-size: 14px; font-weight: 500; }
   #controlsList li, #keysList li { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
   #controlsList li span, #keysList li span { margin-left: 4px; }
   #controlsList .wide, #keysList .wide { grid-column: 1 / -1; color: var(--muted); }
   .keycap, #controlsList kbd, #keysList kbd { display: inline-grid; place-items: center; min-width: 24px; height: 24px; padding: 0 6px; border: 1px solid rgba(255, 255, 255, .35); border-bottom-width: 3px; border-radius: 5px; background: rgba(255, 255, 255, .1); font-size: 13px; font-weight: 800; line-height: 1; text-transform: none; }
-  #menuPanel.mode-course { gap: 8px; }
-  #menuPanel.mode-course #joinForm { gap: 8px; }
+  #menuPanel.mode-course { gap: 4px; }
+  #menuPanel.mode-course #joinForm { gap: 5px; }
   #menuPanel.mode-course :is(#customizeHead, #customizeTabs, #textChoices, #modeHead p) { display: none; }
   #menuPanel.mode-course #modeHead h2 { font-size: 30px; }
   #menuPanel.mode-course #customizePanels { display: flex; flex-direction: column; gap: 6px; padding-top: 0; min-height: 0; }
@@ -295,8 +295,13 @@ function watchFrameRate(rawDt, elapsed) {
   #menuPanel.mode-course #mapChoices { gap: 6px; }
   #menuPanel.mode-course .mapCard { flex-direction: row; align-items: center; justify-content: center; gap: 8px; padding: 5px 8px; font-size: 15px; letter-spacing: .04em; }
   #menuPanel.mode-course .mapCard::before { width: 26px; height: 18px; flex: none; }
+  #formatRow { display: flex; align-items: center; gap: 10px; }
+  #formatChoices { flex: none; width: 190px; }
+  #formatChoices button { padding: 5px 4px; font-size: 14px; }
+  #formatHint { font-size: 13px; font-weight: 500; line-height: 1.2; color: var(--muted); }
+  .seg.dim { opacity: .4; }
   #courseRooms { display: flex; flex-direction: column; gap: 4px; }
-  #courseRoomList { display: flex; flex-direction: column; gap: 4px; max-height: 70px; min-height: 36px; overflow-y: auto; }
+  #courseRoomList { display: flex; flex-direction: column; gap: 4px; max-height: 64px; min-height: 22px; overflow-y: auto; }
   #courseRoomList .room { padding: 3px 4px 3px 12px; font-size: 16px; }
   #courseRoomList .room em { display: inline; margin-left: 8px; font-size: 13px; }
   #courseRoomList .room button { padding: 4px 12px; font-size: 14px; }
@@ -319,6 +324,13 @@ function watchFrameRate(rawDt, elapsed) {
   #resultButtons { display: flex; gap: 12px; margin-top: 16px; }
   #resultLobby { padding: 12px 16px; border: 1px solid var(--line); border-radius: var(--radius); background: rgba(255, 255, 255, .12); color: #fff; font-size: 26px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; cursor: pointer; }
   #resultLobby:hover { background: rgba(255, 255, 255, .22); }
+  #loadingTrack { position: fixed; inset: 0; z-index: 5; display: grid; place-items: center; background: rgba(8, 10, 16, .55); font-size: 34px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; }
+  #sprintBar { top: calc(var(--edge) + 94px); left: var(--edge); width: 270px; padding: 8px 16px 6px; font-variant-numeric: tabular-nums; }
+  #sprintBar .rail { position: relative; height: 10px; border-radius: 5px; background: rgba(255, 255, 255, .16); }
+  #sprintBar .fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 5px; background: var(--accent); }
+  #sprintBar .dots b { position: absolute; top: -3px; width: 16px; height: 16px; margin-left: -8px; border-radius: 50%; border: 2px solid #111; }
+  #sprintBar .dots b.player { top: -5px; width: 20px; height: 20px; margin-left: -10px; border-color: #fff; }
+  #sprintBar .remain { margin-top: 8px; text-align: center; font-size: 18px; letter-spacing: 2px; color: var(--muted); }
   #wrongWay { position: absolute; left: 50%; top: 38%; transform: translateX(-50%); display: flex; align-items: center; gap: 18px; padding: 8px 34px 8px 22px; border-radius: 10px; background: rgba(210, 25, 25, .92); color: #fff; font-size: clamp(40px, 8vh, 80px); font-weight: 900; letter-spacing: 6px; text-shadow: 0 3px 12px rgba(0, 0, 0, .5); box-shadow: 0 0 40px rgba(255, 40, 40, .6); animation: wrongBlink .7s steps(2, jump-none) infinite; pointer-events: none; }
   #wrongWay svg { width: 1.1em; height: 1.1em; flex: none; }
   @keyframes wrongBlink { 50% { opacity: .35; } }
@@ -452,6 +464,7 @@ function watchFrameRate(rawDt, elapsed) {
     <div id="bonusSlots"><span class="panel bonusSlot" hidden></span><span class="panel bonusSlot" hidden></span></div>
   </div>
   <div id="soloInfo" class="panel" hidden></div>
+  <div id="sprintBar" class="panel" hidden><div class="rail"><i class="fill"></i><span class="dots"></span></div><div class="remain"></div></div>
   <div id="wrongWay" hidden><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M14 40V20a10 10 0 0 1 20 0v6" fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round"/><path d="M24 24l10 12 10-12z" fill="currentColor"/></svg><span>CONTRESENS !</span></div>
   <div id="banner"></div>
   <div id="toast"></div>
@@ -459,6 +472,7 @@ function watchFrameRate(rawDt, elapsed) {
   <div id="coach" hidden></div>
 </div>
 <div id="confetti"></div>
+<div id="loadingTrack" hidden>Chargement du tracé…</div>
 
 <div id="menu" class="overlay">
   <div id="menuPanel" class="mode-accueil">
@@ -497,6 +511,7 @@ function watchFrameRate(rawDt, elapsed) {
           </div>
           <div id="mapPicker">
             <div class="secHead only-course"><b>3</b>Piste</div>
+            <div id="formatRow" class="only-course"><div class="seg" id="formatChoices"><button type="button" data-format="circuit">Circuit</button><button type="button" data-format="sprint">Sprint</button></div><span id="formatHint"></span></div>
             <div id="mapChoices" role="tabpanel" data-tab="map" aria-labelledby="tabMap" hidden><button type="button" class="mapCard" data-map="foret">Forêt</button><button type="button" class="mapCard" data-map="ville">Ville</button><button type="button" class="mapCard" data-map="desert">Désert</button></div>
           </div>
           <div id="textChoices" role="tabpanel" data-tab="text" aria-labelledby="tabText" hidden>
@@ -580,6 +595,7 @@ function watchFrameRate(rawDt, elapsed) {
       </div>
     </div>
     <div id="courseHost" hidden>
+      <div class="hostBox"><div class="label">Format</div><div class="seg" data-setting="format"><button type="button" data-value="circuit">Circuit</button><button type="button" data-value="sprint">Sprint · A vers B</button></div></div>
       <div class="hostBox"><div class="label">Piste</div><div class="seg" data-setting="map"><button type="button" data-value="foret">Forêt</button><button type="button" data-value="ville">Ville</button><button type="button" data-value="desert">Désert</button></div></div>
       <div class="hostBox"><div class="label">Adversaires</div><div class="seg" data-setting="opponents"><button type="button" data-value="aucun">Aucun</button><button type="button" data-value="facile">Facile</button><button type="button" data-value="normal">Normal</button><button type="button" data-value="difficile">Difficile</button></div></div>
       <div class="hostBox"><div class="label">Tours</div><div class="seg" data-setting="laps"><button type="button" data-value="1">1</button><button type="button" data-value="2">2</button><button type="button" data-value="3">3</button><button type="button" data-value="5">5</button></div></div>
@@ -736,6 +752,12 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 globalThis.THREE = THREE;
 track = buildTrack();
+// Piste du décor et de la course arcade : le circuit par défaut, un sprint quand il est choisi. `track` (ci-dessus) reste le circuit de Dactylo et de la voiture du menu.
+let sceneTrack = track;
+const tIdx = (i) => {
+  const count = sceneTrack.points.length;
+  return sceneTrack.closed === false ? Math.max(0, Math.min(count - 1, i)) : ((i % count) + count) % count;
+};
 
 const roadLift = 0.3;
 const wheelRadius = 0.44;
@@ -835,14 +857,17 @@ function buildTerrain({ ground: [surface, tile, color = 0xffffff] }) {
 // Le ruban est découpé en travers tous les 2 m au plus : une seule bande d'un bord à l'autre (16 m) passe en ligne droite par-dessus un terrain
 // courbe et affleure jusqu'à 11 cm au-dessus de terrainHeight au milieu, ce qui enfonçait les roues des deux-roues.
 function ribbon(near, far, lift, tile, keep = () => true) {
-  const sampleLength = track.length / sampleCount;
+  const count = sceneTrack.points.length;
+  const closed = sceneTrack.closed !== false;
+  const last = closed ? count : count - 1; // circuit : l'échantillon 0 est répété pour fermer le ruban ; sprint : le ruban s'arrête aux deux bouts
+  const sampleLength = sceneTrack.length / last;
   const across = Math.ceil((far - near) / 2);
   const positions = [];
   const uvs = [];
   const indices = [];
-  for (let i = 0; i <= sampleCount; i++) {
-    const point = track.points[wrapIndex(i)];
-    const tangent = track.tangents[wrapIndex(i)];
+  for (let i = 0; i <= last; i++) {
+    const point = sceneTrack.points[tIdx(i)];
+    const tangent = sceneTrack.tangents[tIdx(i)];
     for (let k = 0; k <= across; k++) {
       const offset = near + ((far - near) * k) / across;
       const x = point.x - tangent.z * offset;
@@ -850,7 +875,7 @@ function ribbon(near, far, lift, tile, keep = () => true) {
       positions.push(x, terrainHeight(x, z) + lift, z);
       uvs.push((offset - near) / tile, (i * sampleLength) / tile);
     }
-    if (i < sampleCount && keep(i)) {
+    if (i < last && keep(i)) {
       for (let k = 0; k < across; k++) {
         const a = (across + 1) * i + k, b = a + across + 1;
         indices.push(a, a + 1, b, a + 1, b + 1, b);
@@ -877,13 +902,14 @@ function buildRoad({ road, roadColor = 0xffffff }) {
   groundStrip(ribbon(-trackWidth / 2, trackWidth / 2, roadLift, 8), { ...loadSurface(road, 1, 1), color: roadColor }, -2);
 }
 
-function buildStartArch() {
-  const point = track.points[0];
-  const tangent = track.tangents[0];
+// Portique à l'échantillon `index` : damier (circuit, arrivée du sprint) ou rayures orange et blanches (départ du sprint).
+function buildArch(index, striped = false) {
+  const point = sceneTrack.points[tIdx(index)];
+  const tangent = sceneTrack.tangents[tIdx(index)];
   const checker = new THREE.CanvasTexture(drawOnCanvas(256, 32, (context) => {
     for (let column = 0; column < 16; column++) {
       for (let row = 0; row < 2; row++) {
-        context.fillStyle = (column + row) % 2 ? '#111' : '#fff';
+        context.fillStyle = striped ? (column % 2 ? '#fff' : '#ff7a1a') : (column + row) % 2 ? '#111' : '#fff';
         context.fillRect(column * 16, row * 16, 16, 16);
       }
     }
@@ -905,10 +931,58 @@ function buildStartArch() {
   decor.add(arch);
 }
 
+// Distance entre l'extrémité du tracé et les lignes d'un sprint (arcade.js : OPEN_LINE_MARGIN).
+const sprintLineMargin = 60;
+function lineIndices() {
+  if (sceneTrack.closed !== false) return { start: 0, finish: 0 };
+  const margin = Math.round(sprintLineMargin / (sceneTrack.length / (sceneTrack.points.length - 1)));
+  return { start: margin, finish: sceneTrack.points.length - 1 - margin };
+}
+
+function buildArches() {
+  if (sceneTrack.closed !== false) return buildArch(0);
+  const { start, finish } = lineIndices();
+  buildArch(start, true);
+  buildArch(finish);
+}
+
+// Sprint : un mur visible là où la simulation en pose un, à chaque extrémité du tracé (blocs rayés orange et blancs, plus un rocher ou un bloc de béton par bout).
+function buildTrackEnds() {
+  if (sceneTrack.closed !== false) return;
+  const blocks = Math.ceil((trackWidth + 8) / 2.2);
+  const geometry = new THREE.BoxGeometry(2.1, 1.3, 1.6);
+  const mesh = new THREE.InstancedMesh(geometry, new THREE.MeshStandardMaterial({ roughness: 0.7 }), blocks * 4);
+  const placement = new THREE.Object3D();
+  const tint = new THREE.Color();
+  let slot = 0;
+  for (const index of [0, sceneTrack.points.length - 1]) {
+    const point = sceneTrack.points[index];
+    const tangent = sceneTrack.tangents[index];
+    const heading = Math.atan2(tangent.x, tangent.z);
+    for (let row = 0; row < 2; row++) {
+      for (let i = 0; i < blocks; i++, slot++) {
+        const offset = (i - (blocks - 1) / 2) * 2.2 + (row ? 1.1 : 0);
+        const along = (index ? 1 : -1) * (0.9 + row * 1.5);
+        const x = point.x - tangent.z * offset + tangent.x * along;
+        const z = point.z + tangent.x * offset + tangent.z * along;
+        placement.position.set(x, terrainHeight(x, z) + 0.65, z);
+        placement.rotation.set(0, heading, 0);
+        placement.updateMatrix();
+        mesh.setMatrixAt(slot, placement.matrix);
+        mesh.setColorAt(slot, tint.set((i + row) % 2 ? 0xf2f2f2 : 0xff7a1a));
+      }
+    }
+  }
+  mesh.count = slot;
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  decor.add(mesh);
+}
+
 function distanceToTrack(x, z) {
   let nearest = Infinity;
-  for (let i = 0; i < sampleCount; i += 2) {
-    nearest = Math.min(nearest, (x - track.points[i].x) ** 2 + (z - track.points[i].z) ** 2);
+  for (let i = 0; i < sceneTrack.points.length; i += 2) {
+    nearest = Math.min(nearest, (x - sceneTrack.points[i].x) ** 2 + (z - sceneTrack.points[i].z) ** 2);
   }
   return Math.sqrt(nearest);
 }
@@ -916,10 +990,10 @@ function distanceToTrack(x, z) {
 function roadsideSpots(count, minimumDistance, maximumDistance) {
   const spots = [];
   while (spots.length < count) {
-    const index = Math.floor(Math.random() * sampleCount);
+    const index = Math.floor(Math.random() * sceneTrack.points.length);
     const offset = (Math.random() < 0.5 ? -1 : 1) * (minimumDistance + Math.random() * (maximumDistance - minimumDistance));
-    const x = track.points[index].x - track.tangents[index].z * offset;
-    const z = track.points[index].z + track.tangents[index].x * offset;
+    const x = sceneTrack.points[index].x - sceneTrack.tangents[index].z * offset;
+    const z = sceneTrack.points[index].z + sceneTrack.tangents[index].x * offset;
     const distance = distanceToTrack(x, z);
     if (distance >= minimumDistance) spots.push({ x, z, y: terrainHeight(x, z), distance });
   }
@@ -1046,8 +1120,8 @@ function spectatorOffset() {
 }
 
 function trackside(index, offset) {
-  const point = track.points[wrapIndex(index)];
-  const tangent = track.tangents[wrapIndex(index)];
+  const point = sceneTrack.points[tIdx(index)];
+  const tangent = sceneTrack.tangents[tIdx(index)];
   const x = point.x - tangent.z * offset;
   const z = point.z + tangent.x * offset;
   return { x, z, y: terrainHeight(x, z) + sidewalkLift(offset) };
@@ -1058,7 +1132,7 @@ function buildTrackside() {
   const tint = new THREE.Color();
 
   const markerSpacing = 8;
-  const markerCount = (sampleCount / markerSpacing) * 2;
+  const markerCount = Math.floor(sceneTrack.points.length / markerSpacing) * 2;
   const markers = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.12, 0.12, 1.4, 6), new THREE.MeshStandardMaterial({ roughness: 0.6 }), markerCount);
   for (let i = 0; i < markerCount; i++) {
     const pair = Math.floor(i / 2);
@@ -1072,13 +1146,18 @@ function buildTrackside() {
 
   const crowdStart = -24;
   const crowdEnd = 40;
-  const crowdCount = (crowdEnd - crowdStart) * 4;
+  // public autour de chaque ligne : circuit = la ligne ; sprint = départ et arrivée
+  const crowdCenters = sceneTrack.closed !== false ? [0] : [lineIndices().start, lineIndices().finish];
+  const crowdPer = (crowdEnd - crowdStart) * 4;
+  const crowdCount = crowdPer * crowdCenters.length;
+  const crowdOut = (index) => sceneTrack.closed === false && (index < 0 || index > sceneTrack.points.length - 1); // sprint : pas de public au-delà des extrémités
   const bodies = new THREE.InstancedMesh(new THREE.BoxGeometry(0.55, 1.2, 0.35), new THREE.MeshStandardMaterial({ roughness: 0.9 }), crowdCount);
   const heads = new THREE.InstancedMesh(new THREE.SphereGeometry(0.24, 8, 6), new THREE.MeshStandardMaterial({ color: 0xe0b08a, roughness: 0.8 }), crowdCount);
   for (let i = 0; i < crowdCount; i++) {
     const side = i % 2 ? 1 : -1;
-    const spot = trackside(crowdStart + Math.floor(i / 4), side * spectatorOffset());
-    const scale = 0.9 + Math.random() * 0.25;
+    const crowdIndex = crowdCenters[Math.floor(i / crowdPer)] + crowdStart + Math.floor((i % crowdPer) / 4);
+    const spot = trackside(crowdIndex, side * spectatorOffset());
+    const scale = crowdOut(crowdIndex) ? 0.0001 : 0.9 + Math.random() * 0.25;
     placement.rotation.set(0, Math.random() * Math.PI, 0);
     placement.scale.setScalar(scale);
     placement.position.set(spot.x, spot.y + spectatorLift + 0.6 * scale, spot.z);
@@ -1098,11 +1177,14 @@ function buildTrackside() {
     const models = gltfs.filter(Boolean);
     if (group !== decor || !models.length) return;
     for (const { scene: model } of models) cutOutMaterials(model);
-    const spectatorCount = 48;
+    const spectatorPer = 48;
+    const spectatorCount = spectatorPer * crowdCenters.length;
     for (let i = 0; i < spectatorCount; i++) {
       const side = i % 2 ? 1 : -1;
-      const spot = trackside(crowdStart + Math.floor(i * (crowdEnd - crowdStart) / spectatorCount), side * spectatorOffset());
-      const center = trackside(crowdStart + Math.floor(i * (crowdEnd - crowdStart) / spectatorCount), 0);
+      const along = crowdCenters[Math.floor(i / spectatorPer)] + crowdStart + Math.floor((i % spectatorPer) * (crowdEnd - crowdStart) / spectatorPer);
+      if (crowdOut(along)) continue;
+      const spot = trackside(along, side * spectatorOffset());
+      const center = trackside(along, 0);
       const { scene: model, animations } = models[Math.floor(Math.random() * models.length)];
       const spectator = cloneSkinned(model);
       spectator.position.set(spot.x, spot.y + spectatorLift, spot.z);
@@ -1186,21 +1268,21 @@ function scaleUvs(geometry, u, v) {
 function buildBuildings() {
   const walls = [['brick_wall_001', 1.6], ['concrete_tile_facade', 4]].map(([surface, tile]) => ({ surface, tile, geometries: [] }));
   const windows = [];
-  const sampleLength = track.length / sampleCount;
+  const sampleLength = sceneTrack.length / sceneTrack.points.length;
   const corner = (x, z, heading) => [x * Math.cos(heading) + z * Math.sin(heading), -x * Math.sin(heading) + z * Math.cos(heading)];
 
   for (const side of [-1, 1]) {
     for (const row of [0, 1]) {
-      for (let index = Math.floor(Math.random() * 20); index < sampleCount;) {
+      for (let index = Math.floor(Math.random() * 20); index < sceneTrack.points.length;) {
         const width = (4 + Math.floor(Math.random() * 5)) * facadeCell;
         const depth = row ? 16 + Math.random() * 8 : 12 + Math.random() * 6;
         const floors = 3 + Math.floor(Math.random() * (row ? 14 : 9));
         const step = Math.ceil(width / sampleLength);
-        const anchor = wrapIndex(index + Math.floor(step / 2));
+        const anchor = tIdx(index + Math.floor(step / 2));
         const offset = side * (14 + row * 22 + depth / 2);
-        const centerX = track.points[anchor].x - track.tangents[anchor].z * offset;
-        const centerZ = track.points[anchor].z + track.tangents[anchor].x * offset;
-        const heading = Math.atan2(track.tangents[anchor].x, track.tangents[anchor].z);
+        const centerX = sceneTrack.points[anchor].x - sceneTrack.tangents[anchor].z * offset;
+        const centerZ = sceneTrack.points[anchor].z + sceneTrack.tangents[anchor].x * offset;
+        const heading = Math.atan2(sceneTrack.tangents[anchor].x, sceneTrack.tangents[anchor].z);
         index += step + 1 + Math.floor(Math.random() * 3);
         const footprint = [[-1, -1], [-1, 1], [1, -1], [1, 1], [0, 0]].map(([dx, dz]) => {
           const [x, z] = corner(dx * depth / 2, dz * width / 2, heading);
@@ -1238,14 +1320,14 @@ function buildBuildings() {
 
 function buildStreetLamps() {
   const spacing = 8;
-  const count = (sampleCount / spacing) * 2;
+  const count = Math.floor(sceneTrack.points.length / spacing) * 2;
   const poles = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.1, 0.15, 8, 6).translate(0, 4, 0), new THREE.MeshStandardMaterial({ color: 0x3a3f46, roughness: 0.5, metalness: 0.6 }), count);
   const heads = new THREE.InstancedMesh(new THREE.BoxGeometry(1.8, 0.18, 0.5).translate(0, 8.1, 0), new THREE.MeshStandardMaterial({ color: 0x222222, emissive: 0xffe6b0, emissiveIntensity: 2.5 }), count);
   const placement = new THREE.Object3D();
   for (let i = 0; i < count; i++) {
     const index = Math.floor(i / 2) * spacing + (i % 2) * (spacing / 2);
     const side = i % 2 ? 1 : -1;
-    const heading = Math.atan2(track.tangents[wrapIndex(index)].x, track.tangents[wrapIndex(index)].z);
+    const heading = Math.atan2(sceneTrack.tangents[tIdx(index)].x, sceneTrack.tangents[tIdx(index)].z);
     for (const [mesh, offset] of [[poles, sidewalkEnd - 0.6], [heads, sidewalkEnd - 1.4]]) {
       const spot = trackside(index, side * offset);
       placement.rotation.set(0, heading, 0);
@@ -1363,9 +1445,16 @@ function disposeDecor(root) {
   });
 }
 
-function applyMap(name) {
+// Construit le décor d'une carte sur une piste (circuit ou sprint). Reconstruit seulement si la carte ou la piste change ;
+// coût mesuré en rapport (la construction est synchrone : l'appelant affiche « Chargement du tracé… » avant, quand la scène change).
+let sceneKey = '';
+const trackKey = (name, format) => `${name}|${format === 'sprint' ? 'sprint' : 'circuit'}`;
+const trackFor = (name, format) => (format === 'sprint' ? buildSprint(name) : track);
+function applyMap(name, format = 'circuit') {
   const map = maps[name];
-  if (!map || map === activeMap) return;
+  if (!map || trackKey(name, format) === sceneKey) return;
+  sceneKey = trackKey(name, format);
+  sceneTrack = trackFor(name, format);
   activeMap = map;
   if (decor) {
     scene.remove(decor);
@@ -1385,9 +1474,11 @@ function applyMap(name) {
   scene.add(decor);
   buildTerrain(map);
   buildRoad(map);
-  buildStartArch();
+  buildArches();
+  buildTrackEnds();
   buildTrackside();
   map.scenery();
+  rebuildMinimap();
   warmUp();
 }
 
@@ -2560,17 +2651,35 @@ function renderMirror(car) {
 }
 
 const minimap = element('minimap');
-const minimapScale = (minimap.width - 24) / (2 * Math.max(...track.points.map((point) => Math.max(Math.abs(point.x), Math.abs(point.z)))));
+let minimapScale = 1;
+let minimapTrack = null;
 const toMinimap = (value) => minimap.width / 2 + value * minimapScale;
-const minimapTrack = drawOnCanvas(minimap.width, minimap.height, (context) => {
-  context.strokeStyle = 'rgba(255,255,255,.85)';
-  context.lineWidth = 4;
-  context.lineJoin = 'round';
-  context.beginPath();
-  for (const point of track.points) context.lineTo(toMinimap(point.x), toMinimap(point.z));
-  context.closePath();
-  context.stroke();
-});
+// Tracé de la piste courante : fermé pour le circuit, ouvert pour un sprint (drapeaux vert au départ, damier à l'arrivée).
+function rebuildMinimap() {
+  const { points, closed } = sceneTrack;
+  minimapScale = (minimap.width - 24) / (2 * Math.max(...points.map((point) => Math.max(Math.abs(point.x), Math.abs(point.z)))));
+  minimapTrack = drawOnCanvas(minimap.width, minimap.height, (context) => {
+    context.strokeStyle = 'rgba(255,255,255,.85)';
+    context.lineWidth = 4;
+    context.lineJoin = 'round';
+    context.beginPath();
+    for (const point of points) context.lineTo(toMinimap(point.x), toMinimap(point.z));
+    if (closed !== false) context.closePath();
+    context.stroke();
+    if (closed === false) {
+      const { start, finish } = lineIndices();
+      for (const [index, color] of [[start, '#7ee2a0'], [finish, '#fff']]) {
+        context.fillStyle = color;
+        context.strokeStyle = '#111';
+        context.lineWidth = 2;
+        context.beginPath();
+        context.rect(toMinimap(points[index].x) - 5, toMinimap(points[index].z) - 5, 10, 10);
+        context.fill();
+        context.stroke();
+      }
+    }
+  });
+}
 
 function drawMinimap(cars) {
   const context = minimap.getContext('2d');
@@ -2675,7 +2784,7 @@ function updateDebrief(car) {
 let ownId = null;
 // Course en ligne : le serveur fait foi ; `race` est la course miroir (rendu), `pred` la course de prédiction de ma voiture.
 const online = {
-  active: false, raceId: 0, phase: 'lobby', roomId: '', opponents: 'normal', laps: 3, maxPlayers: 8,
+  active: false, raceId: 0, phase: 'lobby', roomId: '', opponents: 'normal', format: 'circuit', laps: 3, maxPlayers: 8,
   pred: null, latest: null, snaps: [], pending: [], recent: [], offset: 0, recvAt: 0, rtt: 0.03, predActive: false, corr: { x: 0, z: 0, h: 0 },
   seq: 0, sentJson: '', sentAt: 0, fireCount: 0, swapCount: 0, fireBack: false, lastInput: null, names: {},
 };
@@ -3045,12 +3154,48 @@ const arcadeBanner = { text: '', until: 0 };
 const arcadeLapLabel = (car) => `TOUR ${Math.min(car.lap, race.laps)}/${race.laps}`;
 
 // Contre-la-montre : chrono, record et écart ; le record est enregistré une seule fois, à l'arrivée.
+const raceSprint = () => race.closed === false;
+// avancement 0..1 d'une voiture sur un sprint (progress est en échantillons depuis la ligne de départ, négatif sur la grille)
+const sprintShare = (car) => clamp(car.progress / (race.finishIndex - race.startIndex), 0, 1);
+const sprintRemaining = (car) => Math.max(0, Math.round((race.finishIndex - race.startIndex - Math.max(0, car.progress)) * race.spacing));
+
+function sprintHud(focus, order) {
+  element('sprintBar').hidden = false;
+  element('bestLap').hidden = true;
+  const dots = race.cars.map((car) => `<b class="${car.id === focus.id ? 'player' : ''}" style="left:${(sprintShare(car) * 100).toFixed(1)}%;background:${cssColor(car.color)}"></b>`).join('');
+  const bar = element('sprintBar');
+  bar.querySelector('.fill').style.width = `${sprintShare(focus) * 100}%`;
+  setHtmlIfChanged(bar.querySelector('.dots'), dots);
+  bar.querySelector('.remain').textContent = focus.finished ? 'ARRIVÉE' : `${sprintRemaining(focus)} m`;
+  element('progress').textContent = `${Math.round(sprintShare(focus) * 100)} %`;
+}
+
 function soloHud(focus) {
   const record = race.record;
-  const gap = race.lastGap === undefined ? '' : `<div><span>DERNIER TOUR</span><b class="${race.lastGap <= 0 ? 'gain' : 'loss'}">${formatGap(race.lastGap)}</b></div>`;
+  const sprint = raceSprint();
+  const gap = race.lastGap === undefined ? '' : `<div><span>${sprint ? 'ÉCART' : 'DERNIER TOUR'}</span><b class="${race.lastGap <= 0 ? 'gain' : 'loss'}">${formatGap(race.lastGap)}</b></div>`;
   setHtmlIfChanged(element('soloInfo'), record
-    ? `<div><span>RECORD</span><b>${formatTime(record.total)}</b></div><div><span>RECORD TOUR</span><b>${formatTime(record.lap)}</b></div>${gap}`
+    ? `<div><span>RECORD</span><b>${formatTime(record.total)}</b></div>${sprint ? '' : `<div><span>RECORD TOUR</span><b>${formatTime(record.lap)}</b></div>`}${gap}`
     : '<div><span>RECORD</span><b>—</b></div><div><span>Aucun temps pour cette piste</span></div>');
+  if (sprint) {
+    // écart au record à mi-parcours puis à l'arrivée
+    if (!race.halfDone && sprintShare(focus) >= 0.5) {
+      race.halfDone = true;
+      race.halfTime = race.time;
+      if (record && record.half !== undefined) {
+        race.lastGap = race.time - record.half;
+        showToast(`MI-PARCOURS · ${formatGap(race.lastGap)}`, race.lastGap <= 0 ? 'gain' : 'loss');
+      }
+    }
+    if (focus.finished && !race.recorded) {
+      race.recorded = true;
+      const total = !record || focus.finishTime < record.total;
+      race.newRecord = total;
+      if (record) { race.lastGap = focus.finishTime - record.total; showToast(`ARRIVÉE · ${formatGap(race.lastGap)}`, race.lastGap <= 0 ? 'gain' : 'loss'); }
+      saveRecord(total ? { total: focus.finishTime, half: race.halfTime } : record);
+    }
+    return;
+  }
   if (focus.finished && !race.recorded) {
     race.recorded = true;
     const total = !record || focus.finishTime < record.total;
@@ -3064,6 +3209,12 @@ function soloResults(focus) {
   const record = race.record;
   element('resultTitle').innerHTML = race.newRecord ? '<span>NOUVEAU RECORD !</span>' : 'COURSE TERMINÉE';
   const best = (value) => (value === null || value === undefined ? '—' : formatTime(value));
+  if (raceSprint()) {
+    setHtmlIfChanged(element('resultRows'), `<tr><th></th><th>CETTE COURSE</th><th>RECORD</th></tr>
+      <tr class="player"><td>Temps</td><td>${formatTime(focus.finishTime)}</td><td>${race.newRecord || !record ? best(focus.finishTime) : best(record.total)}</td></tr>
+      <tr><td>Écart au record</td><td colspan="2">${record ? formatGap(focus.finishTime - record.total) : '—'}</td></tr>`);
+    return;
+  }
   setHtmlIfChanged(element('resultRows'), `<tr><th></th><th>CE TOUR</th><th>RECORD</th></tr>
     <tr class="player"><td>Temps total</td><td>${formatTime(focus.finishTime)}</td><td>${race.newRecord || !record ? best(focus.finishTime) : best(record.total)}</td></tr>
     <tr><td>Meilleur tour</td><td>${best(focus.bestLap)}</td><td>${best(record && record.lap < focus.bestLap ? record.lap : focus.bestLap)}</td></tr>`);
@@ -3082,11 +3233,13 @@ function arcadeHud(focus) {
   helpState.wrongWay = wrong;
   if (race.solo) soloHud(focus);
   element('soloInfo').hidden = !race.solo;
+  if (raceSprint()) sprintHud(focus, order);
   element('position').textContent = order.indexOf(focus) + 1;
   element('carCount').textContent = `/${race.cars.length}`;
-  element('progress').textContent = arcadeLapLabel(focus);
+  if (!raceSprint()) element('progress').textContent = arcadeLapLabel(focus);
   element('timer').textContent = formatTime(focus.finished ? focus.finishTime : race.time);
-  element('bestLap').hidden = false;
+  element('bestLap').hidden = raceSprint();
+  element('sprintBar').hidden = !raceSprint();
   element('bestLap').textContent = `MEILLEUR TOUR ${focus.bestLap === null ? '—' : formatTime(focus.bestLap)}`;
   const kmh = Math.round(Math.abs(focus.speed) * 3.6);
   element('wordsPerMinute').textContent = kmh;
@@ -3118,7 +3271,7 @@ function arcadeHud(focus) {
     banner.classList.add('wide');
     setBanner(race.time < arcadeBanner.until ? arcadeBanner.text : '');
   }
-  setHtmlIfChanged(element('leaderboard'), order.map((car, i) => `<li data-id="${escapeHtml(car.id)}" class="${car.id === ownId ? 'player' : ''}"><b>${i + 1}</b>${colorDot(car)}${escapeHtml(car.name)}<em>${car.finished ? formatTime(car.finishTime) : `T${Math.min(car.lap, race.laps)}/${race.laps}`}</em></li>`).join(''));
+  setHtmlIfChanged(element('leaderboard'), order.map((car, i) => `<li data-id="${escapeHtml(car.id)}" class="${car.id === ownId ? 'player' : ''}"><b>${i + 1}</b>${colorDot(car)}${escapeHtml(car.name)}<em>${car.finished ? formatTime(car.finishTime) : raceSprint() ? `${Math.round(sprintShare(car) * 100)} %` : `T${Math.min(car.lap, race.laps)}/${race.laps}`}</em></li>`).join(''));
   element('leaderboard').classList.remove('selectable');
   drawMinimap(race.cars.map((car) => ({ ...car, isPlayer: car.id === ownId })));
 
@@ -3134,7 +3287,7 @@ function arcadeHud(focus) {
   if (race.solo) return soloResults(focus);
   const place = order.indexOf(focus) + 1;
   element('resultTitle').innerHTML = !ownCar() ? 'COURSE TERMINÉE' : place === 1 ? '<span>VICTOIRE</span>' : `${place}<span>e</span> PLACE`;
-  setHtmlIfChanged(element('resultRows'), `<tr><th></th><th>PILOTE</th><th>TEMPS</th><th>MEILLEUR TOUR</th><th>ÉPAVES</th><th>COUPS</th></tr>${order.map((car, i) => `<tr class="${car.id === ownId ? 'player' : ''}"><td>${car.finished && medals[i] ? medals[i] : i + 1}</td><td>${colorDot(car)}${escapeHtml(car.name)}</td><td>${car.finished ? formatTime(car.finishTime) : '—'}</td><td>${car.bestLap === null ? '—' : formatTime(car.bestLap)}</td><td>${race.stats[car.id].wrecks}</td><td>${race.stats[car.id].hits}</td></tr>`).join('')}`);
+  setHtmlIfChanged(element('resultRows'), `<tr><th></th><th>PILOTE</th><th>TEMPS</th><th>${raceSprint() ? 'ÉCART' : 'MEILLEUR TOUR'}</th><th>ÉPAVES</th><th>COUPS</th></tr>${order.map((car, i) => `<tr class="${car.id === ownId ? 'player' : ''}"><td>${car.finished && medals[i] ? medals[i] : i + 1}</td><td>${colorDot(car)}${escapeHtml(car.name)}</td><td>${car.finished ? formatTime(car.finishTime) : '—'}</td><td>${raceSprint() ? (car.finished && order[0].finished ? (i ? `+${(car.finishTime - order[0].finishTime).toFixed(2).replace('.', ',')} s` : '—') : '—') : car.bestLap === null ? '—' : formatTime(car.bestLap)}</td><td>${race.stats[car.id].wrecks}</td><td>${race.stats[car.id].hits}</td></tr>`).join('')}`);
 }
 
 const bonusInfo = { nitro: ['🔥', 'Nitro'], bouclier: ['🛡️', 'Bouclier'], reparation: ['🔧', 'Réparation'], mine: ['💣', 'Mine'], fusee: ['🚀', 'Fusée'], onde: ['🌀', 'Onde'] };
@@ -3265,7 +3418,7 @@ function consumeArcadeEvents() {
 function updateHud(focus) {
   if (race.arcade) return arcadeHud(focus);
   element('hud').classList.remove('arcade', 'solo');
-  for (const id of ['soloInfo', 'keysPanel', 'coach', 'bonusBubble', 'wrongWay']) element(id).hidden = true;
+  for (const id of ['soloInfo', 'keysPanel', 'coach', 'bonusBubble', 'wrongWay', 'sprintBar']) element(id).hidden = true;
   element('bestLap').hidden = true;
   element('arcadeSlots').hidden = true;
   element('gauge').querySelector('small').textContent = 'mots/min';
@@ -3878,10 +4031,13 @@ function applyCourse(data) {
     lobbyPlayers = data.players;
     hostId = data.hostId;
     for (const player of data.players) online.names[player.id] = player.name;
-    Object.assign(online, { roomId: data.roomId, opponents: data.opponents, laps: data.laps, maxPlayers: data.maxPlayers, phase: data.phase, map: data.map });
+    Object.assign(online, { roomId: data.roomId, opponents: data.opponents, format: data.format || 'circuit', laps: data.laps, maxPlayers: data.maxPlayers, phase: data.phase, map: data.map });
     if (data.phase !== 'racing' && !race.arcade) applyMap(data.map);
     if (data.phase === 'lobby' && race.online) returnToLobby(data);
-    if (data.phase === 'racing' && data.race && data.race.raceId !== online.raceId) startOnlineRace(data);
+    if (data.phase === 'racing' && data.race && data.race.raceId !== online.raceId && online.loading !== data.race.raceId) {
+      online.loading = data.race.raceId;
+      withTrackLoading(data.race.map || data.map, data.race.format, () => { startOnlineRace(data); online.loading = 0; });
+    }
   } else if (data.kind === 'frame' && data.raceId === online.raceId) receiveFrame(data);
 }
 
@@ -3903,10 +4059,10 @@ function startOnlineRace(data) {
   const info = data.race;
   for (const view of carViews) removeCarView(view);
   clearArcadeFx();
-  applyMap(data.map);
+  applyMap(info.map || data.map, info.format);
   const neutral = { lane: 0, distance: 0, typed: 0, punctures: 0, penalty: 0, penaltySpan: 0, streak: 0, mistake: '' };
   const drivers = info.drivers.map((driver) => ({ ...driver, model: driver.style, ...neutral }));
-  const make = () => arcade.createArcadeRace({ track, drivers, laps: info.laps, trackWidth: info.trackWidth || trackWidth, seed: info.seed, difficulty: info.difficulty });
+  const make = () => arcade.createArcadeRace({ track: sceneTrack, drivers, laps: info.laps, trackWidth: info.trackWidth || trackWidth, seed: info.seed, difficulty: info.difficulty });
   race = make();
   Object.assign(race, { arcade: true, online: true, startAt: 1, text: '', stats: Object.fromEntries(race.cars.map((car) => [car.id, { wrecks: 0, hits: 0 }])) });
   for (const driver of drivers) online.names[driver.id] = driver.name;
@@ -4012,7 +4168,7 @@ function updateOnline(dt) {
   sendDrive();
 }
 
-const courseHostSettings = () => ({ map: online.map, opponents: online.opponents, laps: online.laps });
+const courseHostSettings = () => ({ format: online.format, map: online.map, opponents: online.opponents, laps: online.laps });
 function updateCourseHost() {
   const box = element('courseHost');
   box.hidden = !online.active;
@@ -4022,8 +4178,9 @@ function updateCourseHost() {
   const settings = courseHostSettings();
   for (const button of box.querySelectorAll('.seg button')) {
     markSelected(button, String(settings[button.parentElement.dataset.setting]) === button.dataset.value);
-    button.disabled = !isHost;
+    button.disabled = !isHost || (button.parentElement.dataset.setting === 'laps' && online.format === 'sprint');
   }
+  box.querySelector('[data-setting=laps]').classList.toggle('dim', online.format === 'sprint');
   element('courseLaunch').hidden = !isHost;
   element('courseHint').hidden = isHost;
   element('courseHint').textContent = `En attente de ${host ? host.name : 'l’hôte'}…`;
@@ -4050,6 +4207,22 @@ element('resultRestart').addEventListener('click', (event) => {
   event.currentTarget.blur();
 });
 
+let courseFormat = 'circuit';
+try { courseFormat = localStorage.getItem('courseFormat') === 'sprint' ? 'sprint' : 'circuit'; } catch {}
+function showCourseFormat() {
+  for (const button of element('formatChoices').children) markSelected(button, button.dataset.format === courseFormat);
+  element('formatHint').textContent = courseFormat === 'sprint' ? 'Sprint · d\'un point à l\'autre, ~50 s' : 'Circuit · 3 tours';
+}
+showCourseFormat();
+element('formatChoices').addEventListener('click', (event) => {
+  const button = event.target.closest('button');
+  if (!button) return;
+  courseFormat = button.dataset.format;
+  try { localStorage.setItem('courseFormat', courseFormat); } catch {}
+  showCourseFormat();
+  button.blur();
+});
+
 let arcadeLevel = 'normal';
 try { arcadeLevel = localStorage.getItem('arcadeLevel') || arcadeLevel; } catch {}
 if (!['aucun', 'facile', 'normal', 'difficile'].includes(arcadeLevel)) arcadeLevel = 'normal';
@@ -4068,7 +4241,7 @@ const arcadeBotNames = ['Léo Marchetti', 'Inès Duval', 'Tomás Ribeiro', 'Yuki
 const shuffled = (list) => list.map((item) => [Math.random(), item]).sort((a, b) => a[0] - b[0]).map(([, item]) => item);
 
 // Records du contre-la-montre : meilleur temps total et meilleur tour, par piste et par véhicule.
-const recordKey = () => `${chosenMap}|${skin.model}`;
+const recordKey = () => `${raceSprint() ? 'sprint:' : ''}${chosenMap}|${skin.model}`;
 function loadRecord() {
   try { return JSON.parse(localStorage.getItem('arcadeRecords'))?.[recordKey()] || null; } catch { return null; }
 }
@@ -4116,9 +4289,23 @@ function updateHelp(focus) {
 
 // Course arcade : entièrement locale (aucun serveur). `race` devient la course d'arcade.js, marquée `arcade`,
 // avec des valeurs neutres pour les champs de frappe que lisent les vues (crevaison, série, distance).
+// Reconstruire le décor est synchrone (quelques centaines de ms) : on affiche « Chargement du tracé… » et on laisse l'écran se peindre avant de commencer.
+async function withTrackLoading(map, format, work) {
+  if (trackKey(map, format) === sceneKey) return work();
+  element('loadingTrack').hidden = false;
+  await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
+  try { work(); } finally { element('loadingTrack').hidden = true; }
+}
+
 function startArcade() {
+  const format = courseFormat;
+  withTrackLoading(chosenMap, format, () => launchArcade(format));
+}
+
+function launchArcade(format) {
   if (!sound) startEngineSound();
   resetRace();
+  applyMap(chosenMap, format);
   element('menu').hidden = true;
   document.activeElement.blur();
   element('connection').textContent = '';
@@ -4133,7 +4320,7 @@ function startArcade() {
     const style = styles[Math.floor(Math.random() * styles.length)];
     drivers.push({ id: `bot${i + 1}`, name: botName, color: colors[i], style, model: style, ...neutral });
   });
-  race = arcade.createArcadeRace({ track, drivers, laps: 3, trackWidth, seed: Math.floor(Math.random() * 2 ** 31), difficulty: solo ? 'normal' : arcadeLevel });
+  race = arcade.createArcadeRace({ track: sceneTrack, drivers, laps: 3, trackWidth, seed: Math.floor(Math.random() * 2 ** 31), difficulty: solo ? 'normal' : arcadeLevel });
   Object.assign(race, { arcade: true, solo, record: solo ? loadRecord() : null, startAt: 1, text: '', stats: Object.fromEntries(race.cars.map((car) => [car.id, { wrecks: 0, hits: 0 }])) });
   ownId = 'player';
   carViews = race.cars.map(buildCarView);
@@ -4153,7 +4340,7 @@ async function refreshRooms() {
       const openRooms = allRooms.filter((room) => room.mode !== 'course');
       const courseRooms = allRooms.filter((room) => room.mode === 'course');
       setHtmlIfChanged(element('courseRoomList'), courseRooms.length
-        ? courseRooms.map((room) => `<div class="room"><span>Course de ${escapeHtml(room.host)}<em>${room.players}/${room.maxPlayers} · ${room.full ? 'pleine' : room.racing ? 'en course' : 'en attente'}</em></span><button value="${escapeHtml(room.id)}" ${room.full ? 'disabled' : ''}>${room.full ? 'Pleine' : room.racing ? 'Regarder' : 'Rejoindre'}</button></div>`).join('')
+        ? courseRooms.map((room) => `<div class="room"><span>Course de ${escapeHtml(room.host)}<em>${room.format === 'sprint' ? 'Sprint · ' : ''}${room.players}/${room.maxPlayers} · ${room.full ? 'pleine' : room.racing ? 'en course' : 'en attente'}</em></span><button value="${escapeHtml(room.id)}" ${room.full ? 'disabled' : ''}>${room.full ? 'Pleine' : room.racing ? 'Regarder' : 'Rejoindre'}</button></div>`).join('')
         : '<div class="hint">Aucune course en ligne ouverte.</div>');
       setHtmlIfChanged(element('roomList'), openRooms.length
         ? openRooms.map((room) => `<div class="room"><span>Course de ${escapeHtml(room.host)}<em>${room.players}/${room.maxPlayers} · ${room.full ? 'pleine' : room.racing ? 'en course' : 'en attente'}</em></span><button value="${escapeHtml(room.id)}" ${room.full ? 'disabled' : ''}>${room.full ? 'Pleine' : room.racing ? 'Regarder' : 'Rejoindre'}</button></div>`).join('')
@@ -4306,12 +4493,22 @@ function watchFrameRate(rawDt, elapsed) {
   frameWatch.total = 0;
   frameWatch.frames = 0;
   if (!slow) return;
-  const { ratio, gtao } = qualitySteps[++frameWatch.level];
+  applyQuality(++frameWatch.level);
+}
+
+function applyQuality(level) {
+  const { ratio, gtao } = qualitySteps[level];
   renderer.setPixelRatio(ratio);
   composer.setPixelRatio(ratio);
   renderer.setSize(innerWidth, innerHeight);
   resizeComposer();
   gtaoPass.enabled = gtao;
+}
+
+// Retina (densité >= 2) : GTAO coûte ~46 ms par image et la descente adaptative met 1 à 2 s, ce qui fait saccader chaque départ ; on démarre donc au palier ~1,25 sans GTAO (la boucle peut encore descendre).
+if (devicePixelRatio >= 2) {
+  const start = qualitySteps.findIndex((step) => !step.gtao);
+  if (start > 0) { frameWatch.level = start; applyQuality(start); }
 }
 
 applyMap(chosenMap);
