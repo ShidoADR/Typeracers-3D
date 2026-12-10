@@ -593,7 +593,11 @@ function watchFrameRate(rawDt, elapsed) {
       <li>Rugissement du T-Rex : « T-rex Calls », CaveboyTup (OpenGameArt) · <a href="https://opengameart.org/content/t-rex-calls" target="_blank" rel="noopener">opengameart.org</a></li>
     </ul>
     <h3>TRACÉS DES ROUTES RÉELLES</h3>
-    <ul><li id="osmCredit"></li></ul>
+    <ul><li id="osmCredit"></li>
+      <li>Altitudes : Terrain Tiles (AWS Open Data, <a href="https://registry.opendata.aws/terrain-tiles" target="_blank" rel="noopener">registry.opendata.aws</a>)</li>
+      <li>Europe terrain data produced using Copernicus data and information funded by the European Union - EU-DEM layers</li>
+      <li>Global ETOPO1 terrain data U.S. National Oceanic and Atmospheric Administration</li>
+      <li>United States 3DEP (formerly NED) and global GMTED2010 and SRTM terrain data courtesy of the U.S. Geological Survey</li></ul>
     <h3>ANIMATIONS</h3>
     <ul><li>Adobe Mixamo</li></ul>
     <button autofocus>Fermer</button>
@@ -687,7 +691,9 @@ const wrapIndex = (index) => ((index % sampleCount) + sampleCount) % sampleCount
 
 let terrainScale = 1;
 
+let heightField = null; // décor des routes réelles : relief tiré d'une grille (le décor l'installe), sinon le relief procédural
 function terrainHeight(x, z) {
+  if (heightField) return heightField(x, z);
   return (Math.sin(x * 0.012) * 5 + Math.cos(z * 0.015) * 4 + Math.sin((x + z) * 0.03) * 1.5) * terrainScale;
 }
 
@@ -1094,6 +1100,8 @@ function scatterModels(templates, spots, { size, castShadow, cell = 60 }) {
 
 function updateScatterLod() {
   const fogFar = scene.fog.far;
+  for (const cell of cullCells) cell.mesh.visible = camera.position.distanceTo(cell.center) - cell.radius < fogFar;
+  if (seaTexture) seaTexture.offset.set(performance.now() * 0.00002, performance.now() * 0.000013);
   for (const cell of lodCells) {
     const distance = camera.position.distanceTo(cell.center) - cell.radius;
     cell.mesh.visible = distance < fogFar;
@@ -1450,6 +1458,607 @@ function buildMountains() {
   });
 }
 
+// ---------- Décor des routes réelles (assets/maps/<id>.json) ----------
+// Chargé à la demande (withTrackLoading), mis en cache. Sans fichier, la carte retombe sur le décor de son style.
+const realData = new Map();
+async function loadRealMap(id) {
+  if (realData.has(id)) return realData.get(id);
+  try {
+    const response = await fetch(`/assets/maps/${id}.json`);
+    if (!response.ok) throw new Error(response.status);
+    realData.set(id, await response.json());
+  } catch {
+    realData.set(id, null);
+  }
+  return realData.get(id);
+}
+
+// Ambiance, couleurs du sol et végétation par lieu (les cartes de base ne sont pas concernées).
+const realLooks = {
+  monaco: {
+    style: 'ville', fogColor: 0xc3d7ea, fogNear: 280, fogFar: 1200, envIntensity: 0.95, exposure: 0.92, sunColor: 0xffe3b5, sunIntensity: 2.7, skyIntensity: 1,
+    ground: ['concrete_pavement', 5], rock: [0.6, 0.56, 0.5], cover: { base: '#6e7b4f', forest: '#3f5f34', scrub: '#727d49', grass: '#7a9650', rock: '#8a8276', park: '#5f8f44', urban: '#827e76', water: '#2b7aa5' },
+    sidewalk: true, spacing: 11, pools: 0x6fd0ee,
+    plant: (cls, slope) => (cls === 'park' ? ['palm', 0.22] : cls === 'forest' ? ['tree', 0.5] : cls === 'scrub' ? ['bush', 0.4] : cls === 'urban' ? ['palm', 0.012] : null),
+  },
+  turini: {
+    style: 'foret', fogColor: 0xaebfd2, fogNear: 160, fogFar: 950, envIntensity: 0.78, exposure: 0.86, sunColor: 0xeaf1ff, sunIntensity: 1.95, skyIntensity: 0.95,
+    ground: ['forrest_ground_01', 8], rock: [0.62, 0.6, 0.58], cover: { base: '#6f8a52', forest: '#2f4d2c', scrub: '#6b7a3f', grass: '#80a05a', rock: '#8b8780', park: '#6f9c4c', urban: '#8f8a80', water: '#2b6a8c' },
+    sidewalk: false, spacing: 12,
+    // OSM est maigre ici : tout sol non rocheux et pas trop raide reçoit des pins, plus de roche sur les pentes fortes
+    plant: (cls, slope, height) => (slope > 0.95 ? ['rock', 0.12] : cls === 'rock' ? ['rock', 0.05] : height > 150 ? (slope > 0.6 ? ['rock', 0.06] : ['bush', 0.03]) : cls === 'forest' ? ['tree', 0.95] : cls === 'scrub' ? ['bush', 0.3] : ['tree', 0.55]),
+  },
+  tichka: {
+    style: 'desert', fogColor: 0xe6c190, fogNear: 220, fogFar: 1150, envIntensity: 0.9, exposure: 0.95, sunColor: 0xffd493, sunIntensity: 3.2, skyIntensity: 1,
+    ground: ['aerial_sand', 8, 0xf2b06a], rock: [0.74, 0.48, 0.32], cover: { base: '#c58f5b', forest: '#7e8a4a', scrub: '#a8885a', grass: '#b99a62', rock: '#a5623a', park: '#8c9a55', urban: '#b08a66', water: '#5a8fa0' },
+    sidewalk: false, spacing: 14,
+    plant: (cls, slope) => (slope > 0.55 ? ['rock', 0.14] : cls === 'urban' ? ['rock', 0.02] : Math.random() < 0.3 ? ['rock', 0.05] : ['bush', 0.07]),
+  },
+  mulholland: {
+    style: 'ville', fogColor: 0xeccb9c, fogNear: 220, fogFar: 1150, envIntensity: 0.8, exposure: 0.9, sunColor: 0xffc27d, sunIntensity: 2.5, skyIntensity: 0.9,
+    ground: ['aerial_sand', 8, 0xd6c29a], rock: [0.72, 0.58, 0.42], cover: { base: '#9a8f62', forest: '#4f6a3a', scrub: '#8a8650', grass: '#9aa35c', rock: '#a08a68', park: '#6f9c4c', urban: '#a29a88', water: '#2b7aa5' },
+    sidewalk: false, spacing: 11, pools: 0x4fc3ee, small: true,
+    plant: (cls, slope) => (cls === 'scrub' ? ['bush', 0.55] : cls === 'forest' ? ['tree', 0.55] : cls === 'park' ? ['tree', 0.2] : cls === 'urban' ? ['palm', 0.03] : slope > 0.8 ? ['rock', 0.06] : ['bush', 0.22]),
+  },
+};
+
+function realMapConfig(id, data) {
+  const look = realLooks[id];
+  const base = maps[look.style];
+  return { ...base, ...look, road: 'asphalt_02', roadColor: 0xffffff, dust: base.dust, scenery: () => buildRealScene(id, data, look), real: true };
+}
+
+// Distance au tracé en O(1) : les points sont rangés dans une grille de 40 m ; au-delà de 40 m on rend Infinity.
+function trackIndexer(points, cell = 40) {
+  const grid = new Map();
+  for (const point of points) {
+    const key = `${Math.floor(point.x / cell)},${Math.floor(point.z / cell)}`;
+    if (!grid.has(key)) grid.set(key, []);
+    grid.get(key).push(point);
+  }
+  return (x, z) => {
+    const cx = Math.floor(x / cell), cz = Math.floor(z / cell);
+    let best = Infinity;
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dz = -1; dz <= 1; dz++) {
+        const list = grid.get(`${cx + dx},${cz + dz}`);
+        if (list) for (const point of list) best = Math.min(best, (x - point.x) ** 2 + (z - point.z) ** 2);
+      }
+    }
+    return Math.sqrt(best);
+  };
+}
+
+// Relief : grille du fichier (bilinéaire), aplani le long du tracé (la route reste plate à 0, la physique ne change pas).
+function makeHeightField(data, near) {
+  const { origin: [ox, oz], step, nx, nz, unit, h } = data.terrain;
+  const grid = Float32Array.from(h, (value) => value * unit);
+  return (x, z) => {
+    const gx = Math.min(nx - 1.0001, Math.max(0, (x - ox) / step));
+    const gz = Math.min(nz - 1.0001, Math.max(0, (z - oz) / step));
+    const i = gx | 0, j = gz | 0, fx = gx - i, fz = gz - j;
+    const a = grid[j * nx + i], b = grid[j * nx + i + 1], c = grid[(j + 1) * nx + i], d = grid[(j + 1) * nx + i + 1];
+    const height = a + (b - a) * fx + (c - a) * fz + (a - b - c + d) * fx * fz;
+    const distance = near(x, z);
+    if (distance >= 40) return height;
+    const t = Math.max(0, (distance - 12) / 28);
+    return height * t * t * (3 - 2 * t);
+  };
+}
+
+const coverClass = { forest: 1, scrub: 2, grass: 3, rock: 4, park: 5, urban: 6, water: 7, sea: 7 };
+const coverNames = [null, 'forest', 'scrub', 'grass', 'rock', 'park', 'urban', 'water'];
+
+// Couverture du sol : une texture couleur (2048 px sur l'emprise) et un raster de classes (1024 px) pour placer la végétation.
+function paintCover(data, look) {
+  const extent = data.emprise, span = extent * 2;
+  const colorSize = 2048, classSize = 1024;
+  const classCanvas = document.createElement('canvas');
+  classCanvas.width = classCanvas.height = classSize;
+  const classContext = classCanvas.getContext('2d', { willReadFrequently: true });
+  classContext.fillStyle = 'rgb(0,0,0)';
+  classContext.fillRect(0, 0, classSize, classSize);
+  const colorCanvas = drawOnCanvas(colorSize, colorSize, (context) => {
+    context.fillStyle = look.cover.base;
+    context.fillRect(0, 0, colorSize, colorSize);
+    const polygon = (context2, flat, size) => {
+      context2.beginPath();
+      for (let i = 0; i < flat.length; i += 2) context2[i ? 'lineTo' : 'moveTo'](((flat[i] + extent) / span) * size, ((flat[i + 1] + extent) / span) * size);
+      context2.closePath();
+      context2.fill();
+    };
+    const paint = (kind, flat) => {
+      context.fillStyle = look.cover[kind === 'sea' ? 'water' : kind];
+      polygon(context, flat, colorSize);
+      classContext.fillStyle = `rgb(${coverClass[kind]},0,0)`;
+      polygon(classContext, flat, classSize);
+    };
+    for (const { k, p } of data.landcover) paint(k, p);
+    for (const { k, p } of data.water) if (k !== 'pool') paint(k, p);
+    // grain : casse l'aplat des polygones
+    for (let i = 0; i < 40000; i++) {
+      context.fillStyle = Math.random() < 0.5 ? 'rgba(0,0,0,.07)' : 'rgba(255,255,255,.06)';
+      const size = 2 + Math.random() * 5;
+      context.fillRect(Math.random() * colorSize, Math.random() * colorSize, size, size);
+    }
+  });
+  const raster = classContext.getImageData(0, 0, classSize, classSize).data;
+  const classAt = (x, z) => {
+    const px = Math.floor(((x + extent) / span) * classSize), pz = Math.floor(((z + extent) / span) * classSize);
+    if (px < 0 || pz < 0 || px >= classSize || pz >= classSize) return 0;
+    return coverNames[Math.round(raster[(pz * classSize + px) * 4])] || null;
+  };
+  return { colorCanvas, classAt };
+}
+
+function buildRealTerrain(data, look, classCanvas) {
+  const extent = data.emprise;
+  const axis = [];
+  for (const edge of [-3200, -2400, -1800, -1450, -1300]) axis.push(edge);
+  for (let v = -extent; v <= extent; v += 10) axis.push(v);
+  for (const edge of [1300, 1450, 1800, 2400, 3200]) axis.push(edge);
+  const n = axis.length;
+  const positions = new Float32Array(n * n * 3), uvs = new Float32Array(n * n * 2), colors = new Float32Array(n * n * 3);
+  const heights = new Float32Array(n * n);
+  for (let j = 0; j < n; j++) {
+    for (let i = 0; i < n; i++) {
+      const k = j * n + i;
+      heights[k] = terrainHeight(axis[i], axis[j]);
+      positions.set([axis[i], heights[k], axis[j]], k * 3);
+      uvs.set([(axis[i] + extent) / (extent * 2), 1 - (axis[j] + extent) / (extent * 2)], k * 2);
+    }
+  }
+  const rock = new THREE.Color(...look.rock), tint = new THREE.Color();
+  for (let j = 0; j < n; j++) {
+    for (let i = 0; i < n; i++) {
+      const i0 = Math.max(0, i - 1), i1 = Math.min(n - 1, i + 1), j0 = Math.max(0, j - 1), j1 = Math.min(n - 1, j + 1);
+      const sx = (heights[j * n + i1] - heights[j * n + i0]) / (axis[i1] - axis[i0]);
+      const sz = (heights[j1 * n + i] - heights[j0 * n + i]) / (axis[j1] - axis[j0]);
+      const slope = Math.hypot(sx, sz);
+      const f = Math.min(1, Math.max(0, (slope - 0.5) / 0.55)) * 0.85;
+      tint.setRGB(1, 1, 1).lerp(rock, f);
+      tint.toArray(colors, (j * n + i) * 3);
+    }
+  }
+  const indices = new (n * n > 65535 ? Uint32Array : Uint16Array)((n - 1) * (n - 1) * 6);
+  let cursor = 0;
+  for (let j = 0; j < n - 1; j++) {
+    for (let i = 0; i < n - 1; i++) {
+      const a = j * n + i, b = (j + 1) * n + i, c = j * n + i + 1, d = (j + 1) * n + i + 1;
+      indices.set([a, b, c, c, b, d], cursor);
+      cursor += 6;
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geometry.setIndex(new THREE.BufferAttribute(indices, 1));
+  geometry.computeVertexNormals();
+  const texture = new THREE.CanvasTexture(classCanvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  // pas de carte de normales : sur les versants quasi verticaux l'uv (projection x,z) dégénère et la base tangente donne NaN, que le bloom étale sur tout l'écran
+  const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ map: texture, vertexColors: true, roughness: 0.95 }));
+  mesh.receiveShadow = true;
+  decor.add(mesh);
+}
+
+// Point dans un polygone (tableau plat).
+function insideFlat(flat, x, z) {
+  let inside = false;
+  for (let i = 0, j = flat.length - 2; i < flat.length; j = i, i += 2) {
+    const xi = flat[i], zi = flat[i + 1], xj = flat[j], zj = flat[j + 1];
+    if ((zi > z) !== (zj > z) && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+let cullCells = [];
+const addCullable = (mesh) => {
+  mesh.geometry.computeBoundingSphere();
+  cullCells.push({ mesh, center: mesh.geometry.boundingSphere.center.clone(), radius: mesh.geometry.boundingSphere.radius });
+  decor.add(mesh);
+};
+
+let facadeMaterialCache = null;
+function facadeMaterial() {
+  const texture = new THREE.CanvasTexture(drawOnCanvas(128, 128, (context) => {
+    context.fillStyle = '#ffffff';
+    context.fillRect(0, 0, 128, 128);
+    context.fillStyle = '#2f3c52';
+    context.fillRect(24, 40, 80, 68);
+    context.fillStyle = '#8fb0d2';
+    context.fillRect(28, 44, 72, 28);
+    context.fillStyle = '#5d7595';
+    context.fillRect(28, 76, 72, 28);
+    context.fillStyle = '#e9edf2';
+    context.fillRect(62, 40, 4, 68);
+    context.fillStyle = 'rgba(0,0,0,.12)';
+    context.fillRect(0, 118, 128, 10);
+  }));
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  return new THREE.MeshStandardMaterial({ map: texture, vertexColors: true, roughness: 0.85, metalness: 0 });
+}
+
+// Extrusion des empreintes : murs (uv de fenêtres selon la longueur et la hauteur), toit plat ou à quatre pans pour les maisons.
+// Fusion par cellules de 200 m : frustum culling et masquage au-delà de la brume (cullCells).
+function buildRealBuildings(data, look, near) {
+  const material = facadeMaterial();
+  const palette = data.facades.map((hex) => new THREE.Color(hex));
+  const roofTones = [0xb5684a, 0xa65c40, 0x8e8478, 0xc07850].map((hex) => new THREE.Color(hex));
+  const cells = new Map();
+  const tmpA = new THREE.Vector3(), tmpB = new THREE.Vector3(), tmpC = new THREE.Color();
+  const centers = new Map();
+  for (const building of data.buildings) {
+    const flat = building.p;
+    if (flat.length < 6) continue;
+    let cx = 0, cz = 0;
+    for (let i = 0; i < flat.length; i += 2) { cx += flat[i]; cz += flat[i + 1]; }
+    cx /= flat.length / 2; cz /= flat.length / 2;
+    const shrink = look.small ? 0.82 : 1;
+    const ring = [];
+    for (let i = 0; i < flat.length; i += 2) ring.push([cx + (flat[i] - cx) * shrink, cz + (flat[i + 1] - cz) * shrink]);
+    if (ring.some(([x, z]) => near(x, z) < 11.5)) continue;
+    const key = `${Math.floor(cx / 200)},${Math.floor(cz / 200)}`;
+    if (!cells.has(key)) cells.set(key, { pos: [], nor: [], uv: [], col: [] });
+    const cell = cells.get(key);
+    const ground = ring.map(([x, z]) => terrainHeight(x, z));
+    const low = Math.min(...ground), high = Math.max(...ground);
+    const height = look.small ? Math.min(6.5, Math.max(3.2, building.h)) : Math.max(3, building.h);
+    const bottom = low - 1.5, top = high + height;
+    const tone = palette[building.c % palette.length] || palette[0];
+    const wallColor = tmpC.copy(tone).multiplyScalar(0.92 + ((Math.abs(Math.floor(cx * 7 + cz * 13)) % 9) / 9) * 0.14);
+    let area = 0;
+    for (let i = 0; i < ring.length; i++) { const [x1, z1] = ring[i], [x2, z2] = ring[(i + 1) % ring.length]; area += x1 * z2 - x2 * z1; }
+    const flip = area > 0 ? 1 : -1;
+    const pushTri = (a, b, c, normal, uvA, uvB, uvC, color) => {
+      tmpA.set(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+      tmpB.set(c[0] - a[0], c[1] - a[1], c[2] - a[2]);
+      const cross = tmpA.cross(tmpB);
+      if (cross.dot(normal) < 0) { [b, c] = [c, b]; [uvB, uvC] = [uvC, uvB]; }
+      for (const [point, uv] of [[a, uvA], [b, uvB], [c, uvC]]) {
+        cell.pos.push(point[0], point[1], point[2]);
+        cell.nor.push(normal.x, normal.y, normal.z);
+        cell.uv.push(uv[0], uv[1]);
+        cell.col.push(color.r, color.g, color.b);
+      }
+    };
+    let run = 0;
+    for (let i = 0; i < ring.length; i++) {
+      const [x1, z1] = ring[i], [x2, z2] = ring[(i + 1) % ring.length];
+      const length = Math.hypot(x2 - x1, z2 - z1);
+      if (length < 0.01) continue;
+      const normal = new THREE.Vector3((z2 - z1) * flip, 0, -(x2 - x1) * flip).normalize();
+      const u1 = run / facadeCell, u2 = (run + length) / facadeCell;
+      const v1 = (bottom - low) / floorHeight, v2 = (top - low) / floorHeight;
+      const a = [x1, bottom, z1], b = [x2, bottom, z2], c = [x2, top, z2], d = [x1, top, z1];
+      pushTri(a, b, c, normal, [u1, v1], [u2, v1], [u2, v2], wallColor);
+      pushTri(a, c, d, normal, [u1, v1], [u2, v2], [u1, v2], wallColor);
+      run += length;
+    }
+    const pitched = ring.length <= 8 && height < 9 && (building.t === 'house' || building.t === 'small' || look.small);
+    const roofColor = pitched ? roofTones[Math.abs(Math.floor(cx + cz)) % roofTones.length] : tmpC.copy(tone).multiplyScalar(0.7);
+    const roofUv = [0.5, 0.97];
+    if (pitched) {
+      const apex = [cx, top + 1.4 + Math.min(1.6, height * 0.2), cz];
+      for (let i = 0; i < ring.length; i++) {
+        const [x1, z1] = ring[i], [x2, z2] = ring[(i + 1) % ring.length];
+        const mid = new THREE.Vector3((x1 + x2) / 2 - cx, 0.9, (z1 + z2) / 2 - cz).normalize();
+        pushTri([x1, top, z1], [x2, top, z2], apex, mid, roofUv, roofUv, roofUv, roofColor);
+      }
+    } else {
+      const contour = ring.map(([x, z]) => new THREE.Vector2(x, z));
+      const triangles = THREE.ShapeUtils.triangulateShape(contour, []);
+      const up = new THREE.Vector3(0, 1, 0);
+      for (const [p, q, r] of triangles) pushTri([ring[p][0], top, ring[p][1]], [ring[q][0], top, ring[q][1]], [ring[r][0], top, ring[r][1]], up, roofUv, roofUv, roofUv, roofColor);
+    }
+    const bucket = `${Math.floor(cx / 40)},${Math.floor(cz / 40)}`;
+    if (!centers.has(bucket)) centers.set(bucket, []);
+    centers.get(bucket).push([cx, cz, Math.sqrt(Math.abs(area) / 2 / Math.PI) + 2]);
+  }
+  for (const cell of cells.values()) {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(cell.pos, 3));
+    geometry.setAttribute('normal', new THREE.Float32BufferAttribute(cell.nor, 3));
+    geometry.setAttribute('uv', new THREE.Float32BufferAttribute(cell.uv, 2));
+    geometry.setAttribute('color', new THREE.Float32BufferAttribute(cell.col, 3));
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.receiveShadow = true;
+    addCullable(mesh);
+  }
+  // pour garder la végétation hors des bâtiments
+  return (x, z) => {
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dz = -1; dz <= 1; dz++) {
+        const list = centers.get(`${Math.floor(x / 40) + dx},${Math.floor(z / 40) + dz}`);
+        if (list) for (const [cx, cz, radius] of list) if ((x - cx) ** 2 + (z - cz) ** 2 < radius * radius) return true;
+      }
+    }
+    return false;
+  };
+}
+
+let seaTexture = null;
+function buildRealWater(data, look) {
+  const noise = new THREE.CanvasTexture(drawOnCanvas(128, 128, (context) => {
+    context.fillStyle = '#808080';
+    context.fillRect(0, 0, 128, 128);
+    for (let i = 0; i < 700; i++) {
+      context.fillStyle = `rgba(${Math.random() < 0.5 ? '255,255,255' : '0,0,0'},.18)`;
+      context.beginPath();
+      context.ellipse(Math.random() * 128, Math.random() * 128, 3 + Math.random() * 7, 1 + Math.random() * 2, Math.random() * 3, 0, 6.3);
+      context.fill();
+    }
+  }));
+  noise.wrapS = noise.wrapT = THREE.RepeatWrapping;
+  noise.repeat.set(70, 70);
+  seaTexture = null;
+  if (data.water.some((entry) => entry.k === 'sea')) {
+    const level = data.terrain.seaLevel;
+    const sea = new THREE.Mesh(new THREE.PlaneGeometry(6400, 6400).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0x2a7fae, roughness: 0.14, metalness: 0.25, bumpMap: noise, bumpScale: 1.4 }));
+    sea.position.y = level + 0.05;
+    decor.add(sea);
+    seaTexture = noise;
+  } else {
+    noise.dispose();
+  }
+  const bodies = [], pools = [];
+  for (const { k, p } of data.water) {
+    if (k === 'sea' || p.length < 6) continue;
+    const points = [];
+    let level = Infinity, peak = -Infinity;
+    for (let i = 0; i < p.length; i += 2) { const h = terrainHeight(p[i], p[i + 1]); level = Math.min(level, h); peak = Math.max(peak, h); points.push(new THREE.Vector2(p[i], p[i + 1])); }
+    const triangles = THREE.ShapeUtils.triangulateShape(points, []);
+    const y = (k === 'pool' ? peak : level) + 0.12;
+    const positions = [];
+    for (const [a, b, c] of triangles) for (const index of [a, c, b]) positions.push(points[index].x, y, points[index].y);
+    (k === 'pool' ? pools : bodies).push(positions);
+  }
+  for (const [list, color, emissive] of [[bodies, 0x226f98, 0], [pools, look.pools || 0x4fc3ee, 0.35]]) {
+    if (!list.length) continue;
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(list.flat(), 3));
+    geometry.computeVertexNormals();
+    const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: emissive, roughness: 0.15, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+    decor.add(mesh);
+  }
+}
+
+function palmGeometry() {
+  const fronds = [];
+  for (let k = 0; k < 8; k++) fronds.push([new THREE.ConeGeometry(0.5, 4.4, 4).translate(0, 2.2, 0).scale(1, 1, 0.3).rotateZ(1.2).rotateY((k * Math.PI) / 4), 0x4f8736, 0, 7.2, 0]);
+  return mergedParts([[new THREE.CylinderGeometry(0.2, 0.32, 7.4, 6).translate(0, 0, 0), 0x7d6646, 0, 3.7, 0], ...fronds]);
+}
+
+// Instances groupées en cellules (niveau de détail updateScatterLod), à partir d'une géométrie unique.
+function lodScatter(geometry, material, spots, options) {
+  scatterModels([{ traverse: (visit) => visit({ isMesh: true, geometry, material }) }], spots, options);
+}
+
+function buildRealVegetation(data, look, near, classAt, buildingAt) {
+  const far = trackIndexer(sceneTrack.points.filter((_, i) => i % 8 === 0), 120);
+  const extent = data.emprise - 30, spacing = look.spacing;
+  const spots = { tree: [], palm: [], bush: [], rock: [] };
+  const seaLevel = data.terrain.seaLevel;
+  const hasSea = data.water.some((entry) => entry.k === 'sea');
+  for (let x = -extent; x <= extent; x += spacing) {
+    for (let z = -extent; z <= extent; z += spacing) {
+      const px = x + (Math.random() - 0.5) * spacing, pz = z + (Math.random() - 0.5) * spacing;
+      const close = near(px, pz); // exact jusqu'à 40 m, Infinity au-delà
+      if (close < 13) continue;
+      const distance = far(px, pz); // exact jusqu'à ~120 m, Infinity au-delà (densité dégressive)
+      const cls = classAt(px, pz);
+      if (cls === 'water') continue;
+      const gx = (terrainHeight(px + 4, pz) - terrainHeight(px - 4, pz)) / 8, gz = (terrainHeight(px, pz + 4) - terrainHeight(px, pz - 4)) / 8;
+      const slope = Math.hypot(gx, gz);
+      const y = terrainHeight(px, pz);
+      if (hasSea && y < seaLevel + 1) continue;
+      const choice = look.plant(cls, slope, y);
+      if (!choice) continue;
+      const falloff = distance < 100 ? 1 : distance < 240 ? 0.6 : 0.3;
+      if (Math.random() > choice[1] * falloff) continue;
+      if (buildingAt(px, pz)) continue;
+      spots[choice[0]].push({ x: px, z: pz, y, distance: close });
+    }
+  }
+  const palms = look.style === 'ville';
+  const add = (list) => { for (const [x, z] of list) { if (near(x, z) >= 13 && !buildingAt(x, z)) spots[palms && Math.random() < 0.5 ? 'palm' : 'tree'].push({ x, z, y: terrainHeight(x, z), distance: near(x, z) }); } };
+  const pairs = (flat) => { const out = []; for (let i = 0; i < flat.length; i += 2) out.push([flat[i], flat[i + 1]]); return out; };
+  add(pairs(data.trees.isolated));
+  for (const row of data.trees.rows) {
+    const line = pairs(row);
+    for (let i = 0; i + 1 < line.length; i++) {
+      const [x1, z1] = line[i], [x2, z2] = line[i + 1];
+      const steps = Math.max(1, Math.floor(Math.hypot(x2 - x1, z2 - z1) / 9));
+      add(Array.from({ length: steps }, (_, s) => [x1 + ((x2 - x1) * s) / steps, z1 + ((z2 - z1) * s) / steps]));
+    }
+  }
+  // arbres : modèles du style (près/loin), sinon un résineux simple
+  const treeSize = uniform(look.small ? 0.7 : 0.9, look.small ? 1.1 : 1.45);
+  const near2 = spots.tree.filter((spot) => spot.distance < 46), far2 = spots.tree.filter((spot) => !(spot.distance < 46)); // modèles détaillés seulement au bord de la route (comme le décor de base : ~700 arbres)
+  if (treeTemplates.length) {
+    scatterModels(treeTemplates, near2, { size: treeSize, castShadow: false, cell: 110 });
+    scatterModels(farTreeTemplates.length ? farTreeTemplates : treeTemplates, far2, { size: treeSize, castShadow: false, cell: 220 });
+  } else {
+    const fallback = mergedParts([[new THREE.CylinderGeometry(0.3, 0.4, 2.5, 6), 0x5a3d25, 0, 1.25, 0], [new THREE.ConeGeometry(2.4, 7, 7), 0x2f6338, 0, 6, 0]]);
+    lodScatter(fallback, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 }), spots.tree, { size: treeSize, castShadow: false, cell: 150 });
+  }
+  if (spots.palm.length) lodScatter(palmGeometry(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 }), spots.palm, { size: uniform(0.9, 1.4), castShadow: false, cell: 150 });
+  if (spots.bush.length) {
+    const tones = { monaco: 0x5f8a45, turini: 0x4f6e3a, tichka: 0x8a7a45, mulholland: 0x7d8247 };
+    lodScatter(mergedParts([[new THREE.IcosahedronGeometry(0.8, 0), tones[data.__id] || 0x6a8a45, 0, 0.35, 0]]), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, flatShading: true }), spots.bush,
+      { size: () => [0.8 + Math.random() * 1.2, 0.5 + Math.random() * 0.8, 0.8 + Math.random() * 1.2], castShadow: false, cell: 150 });
+  }
+  if (spots.rock.length) {
+    const tint = new THREE.Color(...look.rock).multiplyScalar(0.8).getHex();
+    lodScatter(mergedParts([[new THREE.DodecahedronGeometry(1, 0), tint, 0, 0.3, 0]]), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, flatShading: true }), spots.rock,
+      { size: () => { const s = 0.7 + Math.random() * (Math.random() < 0.2 ? 4.5 : 1.6); return [s * 1.2, s * 0.8, s]; }, castShadow: false, cell: 150 });
+  }
+}
+
+// Autres rues : rubans d'asphalte sombres posés sur le relief, jamais sur la piste.
+function buildOtherRoads(data, near) {
+  const positions = [], indices = [];
+  for (const road of data.otherRoads) {
+    const half = Math.max(1.5, road.w / 2);
+    for (const line of road.lines) {
+      const points = [];
+      for (let i = 0; i + 3 < line.length; i += 2) {
+        const [x1, z1, x2, z2] = [line[i], line[i + 1], line[i + 2], line[i + 3]];
+        const steps = Math.max(1, Math.ceil(Math.hypot(x2 - x1, z2 - z1) / 6));
+        for (let s = 0; s < steps; s++) points.push([x1 + ((x2 - x1) * s) / steps, z1 + ((z2 - z1) * s) / steps]);
+      }
+      points.push([line[line.length - 2], line[line.length - 1]]);
+      let previous = -1;
+      for (let i = 0; i < points.length; i++) {
+        const [x, z] = points[i];
+        const next = points[Math.min(points.length - 1, i + 1)], before = points[Math.max(0, i - 1)];
+        let tx = next[0] - before[0], tz = next[1] - before[1];
+        const length = Math.hypot(tx, tz) || 1;
+        tx /= length; tz /= length;
+        if (near(x, z) < 11 + half) { previous = -1; continue; }
+        const base = positions.length / 3;
+        for (const side of [-1, 1]) {
+          const px = x - tz * half * side, pz = z + tx * half * side;
+          positions.push(px, terrainHeight(px, pz) + 0.28, pz);
+        }
+        if (previous >= 0) indices.push(previous, previous + 1, base, base, previous + 1, base + 1);
+        previous = base;
+      }
+    }
+  }
+  if (!indices.length) return;
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ color: 0x4a4c52, roughness: 0.95, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }));
+  mesh.receiveShadow = true;
+  decor.add(mesh);
+}
+
+// Tunnel : tube (murs, plafond) le long des échantillons i0..i1, enveloppe extérieure en béton, bandes lumineuses émissives.
+function buildTunnel(i0, i1) {
+  const { points, tangents } = sceneTrack;
+  const section = (i, offset, y) => {
+    const point = points[i], tangent = tangents[i];
+    const x = point.x - tangent.z * offset, z = point.z + tangent.x * offset;
+    return [x, terrainHeight(x, z) + roadLift + y, z];
+  };
+  const inner = 9.4, outer = 11.4, roof = 6.4, shell = 8.2;
+  const positions = [], indices = [];
+  const strip = (offA, yA, offB, yB, from = i0, to = i1) => {
+    const start = positions.length / 3;
+    for (let i = from; i <= to; i++) positions.push(...section(i, offA, yA), ...section(i, offB, yB));
+    for (let i = 0; i < to - from; i++) { const a = start + i * 2; indices.push(a, a + 1, a + 2, a + 2, a + 1, a + 3); }
+  };
+  strip(-inner, 0, -inner, roof); // mur gauche intérieur
+  strip(inner, 0, inner, roof);
+  strip(-inner, roof, inner, roof); // plafond
+  strip(-outer, -2, -outer, shell); // enveloppe
+  strip(outer, -2, outer, shell);
+  strip(-outer, shell, outer, shell);
+  const cap = (i) => {
+    const start = positions.length / 3;
+    for (const [offset, y] of [[-outer, -2], [-inner, 0], [-outer, shell], [-inner, roof], [outer, shell], [inner, roof], [outer, -2], [inner, 0]]) positions.push(...section(i, offset, y));
+    const quads = [[0, 1, 2, 3], [2, 3, 4, 5], [4, 5, 6, 7]];
+    for (const [a, b, c, d] of quads) indices.push(start + a, start + b, start + c, start + c, start + b, start + d);
+  };
+  cap(i0);
+  cap(i1);
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  const tube = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ color: 0x9d9a92, roughness: 0.9, side: THREE.DoubleSide, envMapIntensity: 0.12 }));
+  tube.castShadow = tube.receiveShadow = true;
+  decor.add(tube);
+  const lights = [];
+  for (let i = i0 + 3; i < i1 - 2; i += 3) lights.push(i);
+  const strips = new THREE.InstancedMesh(new THREE.BoxGeometry(0.5, 0.12, 5.5), new THREE.MeshStandardMaterial({ color: 0x333333, emissive: 0xfff0c8, emissiveIntensity: 3.2 }), lights.length * 2);
+  const placement = new THREE.Object3D();
+  lights.forEach((i, k) => {
+    for (const [s, offset] of [[0, -3.2], [1, 3.2]]) {
+      const [x, y, z] = section(i, offset, roof - 0.12);
+      placement.position.set(x, y, z);
+      placement.rotation.set(0, Math.atan2(tangents[i].x, tangents[i].z), 0);
+      placement.updateMatrix();
+      strips.setMatrixAt(k * 2 + s, placement.matrix);
+    }
+  });
+  decor.add(strips);
+}
+
+// Glissières côté vallée (le terrain descend de plus de 3 m à 25 m de l'axe), murets côté montagne si le talus monte fort.
+function buildRealRoadside(data, tunnelRanges) {
+  const { points, tangents } = sceneTrack;
+  const rails = [], walls = [];
+  const inTunnel = (i) => tunnelRanges.some(([a, b]) => i >= a - 4 && i <= b + 4);
+  for (let i = 12; i < points.length - 12; i += 1) {
+    if (inTunnel(i)) continue;
+    for (const side of [-1, 1]) {
+      const base = (offset) => { const x = points[i].x - tangents[i].z * offset * side, z = points[i].z + tangents[i].x * offset * side; return terrainHeight(x, z); };
+      // le relief est aplani sur ±12 m puis raccordé jusqu'à 40 m : on mesure à 34 m de l'axe
+      const drop = base(34) - base(trackWidth / 2 + 1);
+      if (drop < -4) rails.push([i, side]);
+      else if (drop > 7) walls.push([i, side]);
+    }
+  }
+  const place = (geometry, material, list, offset, lift) => {
+    if (!list.length) return;
+    const mesh = new THREE.InstancedMesh(geometry, material, list.length);
+    const placement = new THREE.Object3D();
+    list.forEach(([i, side], k) => {
+      const x = points[i].x - tangents[i].z * offset * side, z = points[i].z + tangents[i].x * offset * side;
+      placement.position.set(x, terrainHeight(x, z) + lift, z);
+      placement.rotation.set(0, Math.atan2(tangents[i].x, tangents[i].z), 0);
+      placement.updateMatrix();
+      mesh.setMatrixAt(k, placement.matrix);
+    });
+    mesh.castShadow = true;
+    decor.add(mesh);
+  };
+  const steel = new THREE.MeshStandardMaterial({ color: 0xb4b8bd, roughness: 0.5, metalness: 0.6 });
+  place(new THREE.BoxGeometry(0.1, 0.3, 3.2), steel, rails, trackWidth / 2 + 1.4, 0.7);
+  place(new THREE.BoxGeometry(0.14, 0.9, 0.14).translate(0, 0.45, 0), steel, rails.filter(([i]) => i % 2 === 0), trackWidth / 2 + 1.4, 0);
+  place(new THREE.BoxGeometry(0.5, 1, 3.2), new THREE.MeshStandardMaterial({ color: 0x9a9388, roughness: 0.95 }), walls, trackWidth / 2 + 1.6, 0.5);
+}
+
+function buildRealLamps(data) {
+  const flat = data.roadside.lamps || [];
+  if (!flat.length) return;
+  const count = flat.length / 2;
+  const poles = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.1, 0.15, 8, 6).translate(0, 4, 0), new THREE.MeshStandardMaterial({ color: 0x3a3f46, roughness: 0.5, metalness: 0.6 }), count);
+  const heads = new THREE.InstancedMesh(new THREE.BoxGeometry(1.8, 0.18, 0.5).translate(0, 8.1, 0), new THREE.MeshStandardMaterial({ color: 0x222222, emissive: 0xffe6b0, emissiveIntensity: 2.5 }), count);
+  const placement = new THREE.Object3D();
+  for (let i = 0; i < count; i++) {
+    placement.position.set(flat[i * 2], terrainHeight(flat[i * 2], flat[i * 2 + 1]), flat[i * 2 + 1]);
+    placement.updateMatrix();
+    poles.setMatrixAt(i, placement.matrix);
+    heads.setMatrixAt(i, placement.matrix);
+  }
+  decor.add(poles, heads);
+}
+
+function buildRealScene(id, data, look) {
+  data.__id = id;
+  const near = trackIndexer(sceneTrack.points);
+  const { colorCanvas, classAt } = paintCover(data, look);
+  buildRealTerrain(data, look, colorCanvas);
+  buildRealWater(data, look);
+  const buildingAt = buildRealBuildings(data, look, near);
+  buildRealVegetation(data, look, near, classAt, buildingAt);
+  buildOtherRoads(data, near);
+  const tunnels = data.tunnels || [];
+  for (const [a, b] of tunnels) buildTunnel(a, b);
+  if (look.style === 'ville' && look.sidewalk) { buildSidewalksAndMarkings(); buildStreetLamps(); }
+  else buildRealRoadside(data, tunnels);
+  buildRealLamps(data);
+}
+
 const maps = {
   foret: {
     fogColor: 0xb0b8c8, fogNear: 160, fogFar: 900, envIntensity: 0.7, exposure: 0.85, sunColor: 0xfff1dc, sunIntensity: 2, terrainScale: 1,
@@ -1478,7 +2087,7 @@ function disposeDecor(root) {
     if (node.userData.shared) return; // géométrie, matériaux et textures du modèle en cache : gardés sur le GPU
     node.geometry.dispose();
     for (const material of [node.material].flat()) {
-      for (const texture of [material.map, material.normalMap, material.roughnessMap]) texture?.dispose();
+      for (const texture of [material.map, material.normalMap, material.roughnessMap, material.bumpMap]) texture?.dispose();
       material.dispose();
     }
     if (node.isInstancedMesh) node.dispose();
@@ -1492,11 +2101,16 @@ const trackKey = (name, format) => `${name}|${format === 'sprint' ? 'sprint' : '
 const trackFor = (name, format) => (format === 'sprint' ? buildSprint(name) : track);
 function applyMap(name, format = 'circuit') {
   if (format !== 'sprint') name = mapStyle(name); // une carte réelle n'existe qu'en sprint
-  const map = maps[mapStyle(name)];
-  if (!map || trackKey(name, format) === sceneKey) return;
+  const style = maps[mapStyle(name)];
+  if (!style || trackKey(name, format) === sceneKey) return;
+  const real = format === 'sprint' ? realData.get(name) : null; // décor tiré du fichier de la route réelle, sinon celui du style
+  const map = real ? realMapConfig(name, real) : style;
   sceneKey = trackKey(name, format);
   sceneTrack = trackFor(name, format);
   activeMap = map;
+  heightField = real ? makeHeightField(real, trackIndexer(sceneTrack.points)) : null;
+  cullCells = [];
+  seaTexture = null;
   if (decor) {
     scene.remove(decor);
     disposeDecor(decor);
@@ -1508,13 +2122,14 @@ function applyMap(name, format = 'circuit') {
   scene.fog.near = map.fogNear;
   scene.fog.far = map.fogFar;
   scene.environmentIntensity = map.envIntensity;
+  scene.backgroundIntensity = map.skyIntensity ?? 1;
   renderer.toneMappingExposure = map.exposure;
   sun.color.set(map.sunColor);
   sun.intensity = map.sunIntensity;
   for (const cloud of dustClouds) applyMapDust(cloud, map);
   decor = new THREE.Group();
   scene.add(decor);
-  buildTerrain(map);
+  if (!real) buildTerrain(map);
   buildRoad(map);
   buildArches();
   buildTrackEnds();
@@ -2998,6 +3613,7 @@ element('mapChoices').addEventListener('click', (event) => {
     try { localStorage.setItem('map', chosenMap); } catch {}
   }
   showCourseFormat();
+  if (sprintMenu && mapEntry(button.dataset.map).kind === 'reel') loadRealMap(button.dataset.map);
   applyMap(mapStyle(button.dataset.map));
 });
 
@@ -4153,6 +4769,7 @@ function applyCourse(data) {
     hostId = data.hostId;
     for (const player of data.players) online.names[player.id] = player.name;
     Object.assign(online, { roomId: data.roomId, opponents: data.opponents, format: data.format || 'circuit', laps: data.laps, maxPlayers: data.maxPlayers, phase: data.phase, map: data.map });
+    if (data.format === 'sprint' && mapEntry(data.map).kind === 'reel') loadRealMap(data.map); // téléchargement en avance, pendant le salon
     if (data.phase !== 'racing' && !race.arcade) applyMap(data.map);
     if (data.phase === 'lobby' && race.online) returnToLobby(data);
     if (data.phase === 'racing' && data.race && data.race.raceId !== online.raceId && online.loading !== data.race.raceId) {
@@ -4422,8 +5039,10 @@ function updateHelp(focus) {
 // avec des valeurs neutres pour les champs de frappe que lisent les vues (crevaison, série, distance).
 // Reconstruire le décor est synchrone (quelques centaines de ms) : on affiche « Chargement du tracé… » et on laisse l'écran se peindre avant de commencer.
 async function withTrackLoading(map, format, work) {
-  if (trackKey(map, format) === sceneKey) return work();
+  const needsData = format === 'sprint' && mapEntry(map).kind === 'reel' && !realData.has(map);
+  if (trackKey(map, format) === sceneKey && !needsData) return work();
   element('loadingTrack').hidden = false;
+  if (needsData) await loadRealMap(map); // décor de la route réelle : téléchargé une fois, gardé en cache
   await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
   try { work(); } finally { element('loadingTrack').hidden = true; }
 }
