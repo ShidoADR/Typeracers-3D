@@ -645,13 +645,13 @@ async function checkArcadeCombat() {
   ev = step(race, 1.5, { a: idle, b: idle });
   assert.ok(b.health === 60 && b.hitKind === 'fusee' && b.hitAt > 0 && typesOf(ev, 'projectileHit')[0].blocked === false, `fusée ${b.health}`);
   assert.equal(typesOf(ev, 'damage')[0].source, 'fusee');
-  // Tir arrière : droit vers l'arrière, sans cible
-  place(race, a, straight + 40, 0, 0); a.bonuses = ['fusee']; race.projectiles.length = 0;
+  // Tir arrière sans personne derrière : droit vers l'arrière, sans cible
+  place(race, a, straight + 40, 0, 0); place(race, b, straight + 60, 0, 0); a.bonuses = ['fusee']; race.projectiles.length = 0;
   step(race, 0.1, { a: idle }); step(race, 0.1, { a: { ...idle, fire: true, fireBack: true } });
   const back = race.projectiles[0];
-  assert.ok(back && back.target === null && Math.abs(Math.cos(back.heading - a.heading) + 1) < 1e-6);
-  step(race, 3.2, { a: idle });
-  assert.equal(race.projectiles.length, 0, 'durée de vie 3 s');
+  assert.ok(back && back.target === null && Math.cos(back.heading - a.heading) < -0.99);
+  step(race, 5.2, { a: idle });
+  assert.equal(race.projectiles.length, 0, 'durée de vie 5 s');
 
   // Mine posée derrière, touchée par la voiture qui suit
   race = make(['rallye', 'rallye']); a = byId(race, 'a'); b = byId(race, 'b');
@@ -720,6 +720,146 @@ async function checkArcadeCombat() {
   assert.deepEqual(run1.r.cars.map((car) => car.finishTime), run2.r.cars.map((car) => car.finishTime));
   console.log('arcade bots (6, 3 tours, seed 3) :', run1.r.cars.map((car) => `${car.id} ${car.lapTimes.map((x) => x.toFixed(1)).join('/')}`).join(' | '),
     '| événements', JSON.stringify(run1.log.reduce((m, e) => ({ ...m, [e.type]: (m[e.type] || 0) + 1 }), {})));
+}
+
+// Fusée à tête chercheuse : acquisition par la progression dans la course, poursuite le long de la piste, réacquisition, parades, taux de touche.
+async function checkRocketSeeking() {
+  const idle = { throttle: 0, brake: 0, steer: 0, handbrake: false };
+  const setup = async (map, style, drivers, extra = {}) => {
+    const { track, trackWidth } = await getTrack(map);
+    const race = arcade.createArcadeRace({ track, barriers: courseBarriers(track, style), trackWidth, seed: 1, drivers, ...extra });
+    for (let t = 0; t < 3.1 * 60; t++) arcade.stepArcade(race, {}, 1 / 60);
+    return race;
+  };
+  const humans = (...ids) => ids.map((id) => ({ id, human: true, style: 'rallye' }));
+  const place = (race, car, index, lateral = 0, speed = 0) => {
+    const p = race.track.points[index], t = race.track.tangents[index];
+    Object.assign(car, { x: p.x + -t.z * lateral, z: p.z + t.x * lateral, heading: Math.atan2(t.x, t.z), speed, lateralSpeed: 0, trackIndex: index, prevIndex: index, cum: index, progress: index, lateral, health: 100 });
+    return car;
+  };
+  const run = (race, seconds, inputs = {}) => {
+    const events = [];
+    for (let t = 0; t < Math.round(seconds * 60); t++) { arcade.stepArcade(race, inputs, 1 / 60); events.push(...race.events); }
+    return events;
+  };
+  const fire = (race, car, back) => { car.bonuses = ['fusee']; run(race, 1 / 60); return run(race, 1 / 60, { [car.id]: { ...idle, fire: true, fireBack: !!back } }); };
+  const of = (events, type) => events.filter((e) => e.type === type);
+  const gap = (race, n) => Math.round(n / race.spacing);
+
+  // Vitesse : plus rapide que toute voiture, nitro et plaque comprises
+  const fastest = Math.max(...Object.values(arcade.STYLES).map((s) => s.top)) * Math.max(arcade.NITRO_TOP, arcade.PAD_TOP);
+  let race = await setup('turini', 'foret', humans('a', 'b', 'c'));
+  let [a, b, c] = race.cars;
+  place(race, a, 200); place(race, b, 200 + gap(race, 100)); place(race, c, 200 + gap(race, 200));
+  let ev = fire(race, a);
+  let rocket = race.projectiles[0];
+  assert.ok(rocket.speed > fastest, `fusée ${rocket.speed} m/s > ${fastest.toFixed(1)}`);
+  assert.deepEqual([rocket.target, rocket.kind, rocket.owner, rocket.expiresAt - rocket.born], ['b', 'fusee', 'a', 5]);
+  assert.deepEqual(of(ev, 'rocketLock').map(({ id, owner, target }) => [id, owner, target]), [[rocket.id, 'a', 'b']]);
+
+  // Acquisition par la progression, pas par le cône : une cible devant dans la course mais de côté (épingle) est acquise
+  const bend = (() => { // départ où la piste, 100 m plus loin, est de côté (plus de 60° du cap)
+    for (let s = 100; s < race.count - 100; s++) {
+      const t = race.track.tangents[s], p = race.track.points[s], q = race.track.points[s + gap(race, 100)], d = Math.hypot(q.x - p.x, q.z - p.z);
+      if (d > 40 && (t.x * (q.x - p.x) + t.z * (q.z - p.z)) / d < 0.5) return s;
+    }
+  })();
+  assert.ok(bend !== undefined, 'une épingle existe sur le Turini');
+  place(race, a, bend); place(race, b, bend + gap(race, 100)); place(race, c, bend - gap(race, 100));
+  race.projectiles.length = 0; ev = fire(race, a);
+  assert.equal(race.projectiles[0].target, 'b', 'devant dans la course malgré le cap');
+  race.projectiles.length = 0; ev = fire(race, a, true);
+  assert.deepEqual([race.projectiles[0].target, race.projectiles[0].dir], ['c', -1], 'tir arrière : le plus proche derrière');
+  // Portées : 300 m devant, 200 m derrière ; ni fantôme, ni épave, ni arrivé
+  place(race, b, bend + gap(race, 330)); place(race, c, bend - gap(race, 230));
+  race.projectiles.length = 0; fire(race, a);
+  assert.equal(race.projectiles[0].target, null, 'hors portée devant');
+  race.projectiles.length = 0; fire(race, a, true);
+  assert.equal(race.projectiles[0].target, null, 'hors portée derrière');
+  place(race, b, bend + gap(race, 100)); place(race, c, bend + gap(race, 150));
+  b.ghostUntil = race.time + 10;
+  race.projectiles.length = 0; fire(race, a);
+  assert.equal(race.projectiles[0].target, 'c', 'un fantôme n\'est pas visé');
+  b.ghostUntil = 0; b.wrecked = true;
+  race.projectiles.length = 0; fire(race, a);
+  assert.equal(race.projectiles[0].target, 'c', 'une épave n\'est pas visée');
+
+  // Réacquisition : la cible devient fantôme en vol, la fusée passe à la suivante dans le même sens et la touche
+  race = await setup(undefined, 'foret', humans('a', 'b', 'c'));
+  [a, b, c] = race.cars;
+  place(race, a, 100); place(race, b, 100 + gap(race, 80)); place(race, c, 100 + gap(race, 120));
+  ev = fire(race, a); assert.equal(race.projectiles[0].target, 'b');
+  b.ghostUntil = race.time + 10;
+  ev.push(...run(race, 1.5));
+  assert.deepEqual(of(ev, 'rocketLock').map((e) => e.target), ['b', 'c'], 'changement de cible signalé');
+  assert.ok(c.health < 100 && b.health === 100 && of(ev, 'projectileHit').some((e) => e.id === 'c' && !e.blocked), 'la suivante est touchée');
+  // Plus personne : tout droit sur la piste, s'éteint après 5 s sans rien toucher ni NaN
+  race.projectiles.length = 0; c.wrecked = true;
+  fire(race, a);
+  assert.equal(race.projectiles[0].target, null);
+  run(race, 4.8); assert.ok(race.projectiles.length === 1 && Number.isFinite(race.projectiles[0].x) && Math.abs(race.projectiles[0].lateral) <= race.trackWidth / 2);
+  run(race, 0.4); assert.equal(race.projectiles.length, 0, 'durée de vie 5 s');
+
+  // Voiture intercalée touchée à la place de la cible
+  race = await setup(undefined, 'foret', humans('a', 'b', 'c'));
+  [a, b, c] = race.cars;
+  place(race, a, 100); place(race, b, 100 + gap(race, 150));
+  fire(race, a); run(race, 0.2);
+  rocket = race.projectiles[0];
+  place(race, c, rocket.trackIndex + gap(race, 30), rocket.lateral);
+  ev = run(race, 1);
+  assert.ok(of(ev, 'projectileHit').some((e) => e.id === 'c' && !e.blocked) && c.health < 100 && b.health === 100, 'la voiture sur la trajectoire prend la fusée');
+
+  // Barrière : explosion sans dégât ; sans barrière, la fusée survole l'accotement puis s'éteint plus loin
+  const wall = async (barriers) => {
+    const r = await setup(undefined, 'foret', humans('a', 'b'));
+    r.barriers = barriers; r.wall = [new Uint8Array(r.count).fill(barriers.length ? 1 : 0), new Uint8Array(r.count).fill(barriers.length ? 1 : 0)];
+    const [x, y] = r.cars;
+    place(r, x, 100); place(r, y, 100 + gap(r, 250), 0, 0);
+    r.projectiles.push({ id: 99, kind: 'fusee', x: 0, z: 0, heading: 0, speed: 95, owner: 'a', target: null, born: r.time, expiresAt: r.time + 5, trackIndex: 150, dir: 1 });
+    const p = r.projectiles[0], t = r.track.tangents[150], q = r.track.points[150];
+    p.x = q.x + -t.z * 7; p.z = q.z + t.x * 7; p.heading = Math.atan2(t.x, t.z) - 1.2; // part vers l'extérieur (lateral > 0)
+    return { r, events: run(r, 0.5), y };
+  };
+  let w = await wall([-1, 1].map((side) => ({ side, i0: 0, i1: 100000, kind: 'wall' })));
+  assert.ok(of(w.events, 'projectileHit').some((e) => e.id === null && e.wall && e.blocked && e.projectile === 99) && w.r.projectiles.length === 0 && w.r.cars.every((car) => car.health === 100), 'la barrière arrête la fusée sans dégât');
+  w = await wall([]);
+  assert.ok(!of(w.events, 'projectileHit').length, 'sans barrière : pas d\'explosion contre le bord');
+
+  // Taux de touche : tireur à l'arrêt, cible (bot) devant ou derrière à des écarts variés, circuit, épingles du Turini et lacets de Mulholland
+  let shots = 0, hits = 0; const byMap = {};
+  for (const [map, style] of [[undefined, 'foret'], ['turini', 'foret'], ['mulholland', 'ville']]) for (const dir of [1, -1]) {
+    const probe = await setup(map, style, humans('a'));
+    const gaps = dir > 0 ? [50, 100, 150, 200, 250, 290] : [40, 80, 120, 160, 190], step0 = Math.floor(probe.count / 24);
+    let mShots = 0, mHits = 0;
+    for (let s = 110; s < probe.count - 120; s += step0) for (const g of gaps) for (const lat of [-3, 0, 3]) {
+      const r = await setup(map, style, [{ id: 'a', human: true, style: 'rallye' }, { id: 'b', style: 'rallye' }]);
+      const [x, y] = r.cars;
+      place(r, x, s); place(r, y, s + dir * gap(r, g), lat, 40);
+      const events = fire(r, x, dir < 0);
+      for (let t = 0; t < 6 * 60 && r.projectiles.length; t++) { arcade.stepArcade(r, { a: idle }, 1 / 60); events.push(...r.events); }
+      for (const p of r.projectiles) assert.ok(Number.isFinite(p.x + p.z + p.heading));
+      if (!of(events, 'rocketLock').length) continue;
+      mShots++; mHits += of(events, 'projectileHit').some((e) => e.id === 'b' && !e.blocked);
+    }
+    byMap[`${map || 'circuit'} ${dir > 0 ? 'avant' : 'arrière'}`] = `${mHits}/${mShots}`;
+    shots += mShots; hits += mHits;
+    assert.ok(mHits / mShots >= 0.6, `${map || 'circuit'} ${dir > 0 ? 'avant' : 'arrière'} : taux de touche ${mHits}/${mShots}`);
+  }
+  assert.ok(hits / shots >= 0.7 && hits / shots <= 0.9, `taux de touche global ${hits}/${shots}`);
+  console.log(`fusée à tête chercheuse : ${hits}/${shots} touches (${(100 * hits / shots).toFixed(0)} %)`, JSON.stringify(byMap));
+
+  // Instantané : target, speed, born font l'aller-retour
+  race = await setup(undefined, 'foret', humans('a', 'b'));
+  [a, b] = race.cars;
+  place(race, a, 100); place(race, b, 100 + gap(race, 60));
+  fire(race, a); run(race, 0.1);
+  const mirror = await setup(undefined, 'foret', humans('a', 'b'));
+  const snap = JSON.parse(JSON.stringify(arcade.snapshotArcade(race)));
+  arcade.applyArcadeSnapshot(mirror, snap);
+  const [p, m] = [race.projectiles[0], mirror.projectiles[0]];
+  assert.deepEqual([m.id, m.target, m.speed, m.owner], [p.id, 'b', 95, 'a']);
+  assert.ok(Math.abs(m.born - p.born) < 1e-3 && m.born > 0);
 }
 
 async function checkBoostPads() {
@@ -1409,7 +1549,7 @@ function onlineBrowser(base, player, network, rng) {
   const html = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
   const source = (name) => new RegExp(`\\nfunction ${name}\\([^]*?\\n}\\n`).exec(html)[0];
   const clientCode = [/\nconst online = \{[^]*?\n\};\n/.exec(html)[0], ...html.split('\n').filter((line) => /^const (angleDelta|interpDelay) =/.test(line)),
-    ...['receiveFrame', 'sampleCar', 'presentCars', 'advanceOwn', 'replayOwn', 'sendDrive', 'updateOnline'].map(source)].join('\n');
+    ...['receiveFrame', 'sampleCar', 'presentCars', 'advanceOwn', 'replayOwn', 'sendDrive', 'updateRocketPoses', 'updateOnline'].map(source)].join('\n');
   const up = simulatedLink(rng, network), down = simulatedLink(rng, network);
   const wait = (link) => { const now = Date.now(); return pause(link(now) - now); };
   const slowFetch = async (url, options) => { await wait(up); const response = await fetch(base + url, options); await wait(down); return response; };
@@ -1993,7 +2133,8 @@ async function checkOffRoad() {
     if (style === 'ville') assert.deepEqual(race.cars.map((c) => [c.x, c.z, c.speed, c.progress, c.health]), same.cars.map((c) => [c.x, c.z, c.speed, c.progress, c.health]), 'ville : murs partout = résultat d\'avant');
     slower = Math.max(slower, Math.max(...times) - Math.max(...before));
   }
-  assert(slower < 3, `les bots ne sont pas devenus moins bons (pire retard de la dernière arrivée : ${slower.toFixed(1)} s)`);
+  // 5 s : un seul tir de fusée touché d'un côté et pas de l'autre décale la dernière arrivée de ~4 s (le combat n'est pas neutralisé ici)
+  assert(slower < 5, `les bots ne sont pas devenus moins bons (pire retard de la dernière arrivée : ${slower.toFixed(1)} s)`);
 }
 
 // Prédiction = course pour une voiture seule hors route ; instantané et miroir portent offRoad / offTrack.
@@ -2057,6 +2198,7 @@ async function checkOffRoadOnline() {
 checkPunctureRule()
   .then(checkArcade)
   .then(checkArcadeCombat)
+  .then(checkRocketSeeking)
   .then(checkBoostPads)
   .then(checkArcadeVehicles)
   .then(checkStats)

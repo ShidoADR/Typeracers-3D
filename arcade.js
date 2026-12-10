@@ -139,10 +139,14 @@ const arcade = (() => {
   const MINE_LIFE = 30, MINE_ARM = 0.5, MINE_RADIUS = 2, MINE_DAMAGE = 35;
   const MINE_SLOW = 0.4;           // part de vitesse conservée
   const MINE_SPIN = 1.4;           // rad de tête-à-queue
-  const ROCKET_SPEED = 90, ROCKET_LIFE = 3, ROCKET_RANGE = 150, ROCKET_DAMAGE = 40;
-  const ROCKET_CONE = 0.82;        // cos du demi-angle de visée (~35°)
-  const ROCKET_TURN = 4;           // rad/s
-  const ROCKET_LOOK = 30;          // m de piste visés d'avance
+  const ROCKET_SPEED = 95, ROCKET_LIFE = 5, ROCKET_DAMAGE = 40; // plus vite que toute voiture, nitro comprise (79 m/s)
+  const ROCKET_RANGE_FRONT = 300, ROCKET_RANGE_BACK = 200; // m de piste : acquisition devant / derrière dans la course
+  const ROCKET_TURN = 8;           // rad/s en suivant la piste
+  const ROCKET_TURN_LOCK = 10;      // rad/s quand elle fonce droit sur la cible
+  const ROCKET_DIRECT = 40;        // m : en dessous (ou dans l'axe, ROCKET_AXIS), tir droit si la cible est visible
+  const ROCKET_AXIS = 0.95;        // cos du demi-angle « dans l'axe » (~18°)
+  const ROCKET_SIGHT = [1.01, 2];  // visible : trajet de piste <= a × distance à vol d'oiseau + b (sinon un virage ou une épingle s'interpose)
+  const ROCKET_LOOK = 15;          // m de piste visés d'avance
   const ROCKET_HIT = 1.5;          // m, + demi-largeur de la cible
   const ROCKET_SLOW = 0.4;
   const SHOCK_RADIUS = 12, SHOCK_DAMAGE = 15, SHOCK_PUSH = 20;
@@ -153,7 +157,7 @@ const arcade = (() => {
   const BONUSES = Object.keys(BONUS_WEIGHTS);
   // Bots et bonus
   const BOT_NITRO_K = 0.006;       // courbure maximale de l'horizon pour lancer la nitro
-  const BOT_ROCKET_RANGE = 80, BOT_MINE_RANGE = 30, BOT_SHOCK_RANGE = 10, BOT_REPAIR_BELOW = 50;
+  const BOT_ROCKET_RANGE = 150, BOT_MINE_RANGE = 30, BOT_SHOCK_RANGE = 10, BOT_REPAIR_BELOW = 50;
   const BOT_SHIELD_MEAN = 8;       // s : bouclier tiré au hasard en moyenne toutes les 8 s
   const BOT_DELAY_MIN = 1.2, BOT_DELAY_SPAN = 2; // s entre deux usages, propre à chaque bot
   // Modèles : top = vitesse max (m/s), accel (m/s², pente à l'arrêt), yaw/grip = facteurs, half = demi-largeur, mass = masse relative (collisions),
@@ -460,8 +464,9 @@ const arcade = (() => {
     const others = race.cars.filter((c) => c !== car && canInteract(c));
     const near = (range, front) => others.some((c) => {
       const dx = c.x - car.x, dz = c.z - car.z, d = Math.hypot(dx, dz);
-      return d <= range && (front === undefined || (dx * Math.sin(car.heading) + dz * Math.cos(car.heading)) / (d || 1) * (front ? 1 : -1) > ROCKET_CONE);
+      return d <= range && (front === undefined || (dx * Math.sin(car.heading) + dz * Math.cos(car.heading)) / (d || 1) * (front ? 1 : -1) > 0.82);
     });
+    const shot = () => findTarget(race, car, 1, BOT_ROCKET_RANGE, car.id) ? 1 : findTarget(race, car, -1, Math.min(BOT_ROCKET_RANGE, ROCKET_RANGE_BACK), car.id) ? -1 : 0;
     const incoming = () => race.projectiles.some((p) => {
       const dx = car.x - p.x, dz = car.z - p.z, d = Math.hypot(dx, dz);
       return p.owner !== car.id && d < 70 && (dx * Math.sin(p.heading) + dz * Math.cos(p.heading)) / (d || 1) > 0.9;
@@ -469,7 +474,7 @@ const arcade = (() => {
     const wants = (b) => ({
       nitro: () => straight,
       reparation: () => car.health < BOT_REPAIR_BELOW,
-      fusee: () => !!findTarget(race, car, BOT_ROCKET_RANGE),
+      fusee: () => shot() !== 0,
       mine: () => near(BOT_MINE_RANGE, false),
       bouclier: () => car.shieldUntil <= race.time && (incoming() || race.rand() < STEP / BOT_SHIELD_MEAN),
       onde: () => near(BOT_SHOCK_RANGE),
@@ -478,7 +483,7 @@ const arcade = (() => {
     if (i < 0) return none;
     if (i === 1) return { ...none, swap: true }; // la suivante passe devant, on tire au pas suivant
     bot.readyAt = race.time + bot.delay;
-    return { ...none, fire: true };
+    return { ...none, fire: true, fireBack: car.bonuses[0] === 'fusee' && shot() < 0 };
   }
 
   function emit(race, event) { race.events.push({ time: race.time, ...event }); }
@@ -761,14 +766,17 @@ const arcade = (() => {
     }
   }
 
-  // Voiture la plus proche dans le cône avant de `car`, à moins de `range` m.
-  function findTarget(race, car, range) {
-    const fx = Math.sin(car.heading), fz = Math.cos(car.heading);
-    let best = null, bestD = range;
+  // Distance de piste (m) de `from` à `c` dans le sens `dir` (+1 devant, -1 derrière) : positive si `c` est dans ce sens.
+  const trackGap = (race, from, dir, c) => dir * idxDelta(race, from.trackIndex, c.trackIndex) * race.spacing;
+  const isTarget = (race, c) => c && canInteract(c) && !isGhost(race, c);
+
+  // Adversaire valide le plus proche dans la course, dans le sens `dir` de `from` (voiture ou fusée), à moins de `range` m de piste.
+  function findTarget(race, from, dir, range, ownerId) {
+    let best = null, bestGap = range;
     for (const c of race.cars) {
-      if (c === car || !canInteract(c) || isGhost(race, c)) continue;
-      const dx = c.x - car.x, dz = c.z - car.z, d = Math.hypot(dx, dz);
-      if (d <= bestD && d > 0 && (dx * fx + dz * fz) / d >= ROCKET_CONE) { best = c; bestD = d; }
+      if (c.id === ownerId || !isTarget(race, c)) continue;
+      const gap = trackGap(race, from, dir, c);
+      if (gap > 0 && gap <= bestGap) { best = c; bestGap = gap; }
     }
     return best;
   }
@@ -788,11 +796,13 @@ const arcade = (() => {
       const d = 2 * st.half + 2;
       race.mines.push({ id: race.nextId++, x: car.x - s * d, z: car.z - c * d, owner: car.id, armedAt: race.time + MINE_ARM, expiresAt: race.time + MINE_LIFE });
     } else if (bonus === 'fusee') {
-      const d = 2 * st.half + 1.5, dir = back ? car.heading + Math.PI : car.heading, target = back ? null : findTarget(race, car, ROCKET_RANGE);
-      race.projectiles.push({
-        id: race.nextId++, kind: 'fusee', x: car.x + (back ? -s : s) * d, z: car.z + (back ? -c : c) * d, heading: dir,
-        owner: car.id, target: target ? target.id : null, expiresAt: race.time + ROCKET_LIFE, trackIndex: car.trackIndex,
-      });
+      const d = 2 * st.half + 1.5, dir = back ? -1 : 1, target = findTarget(race, car, dir, back ? ROCKET_RANGE_BACK : ROCKET_RANGE_FRONT, car.id);
+      const p = {
+        id: race.nextId++, kind: 'fusee', x: car.x + dir * s * d, z: car.z + dir * c * d, heading: back ? car.heading + Math.PI : car.heading, speed: ROCKET_SPEED,
+        owner: car.id, target: target ? target.id : null, born: race.time, expiresAt: race.time + ROCKET_LIFE, trackIndex: car.trackIndex, dir,
+      };
+      race.projectiles.push(p);
+      emit(race, { type: 'rocketLock', id: p.id, owner: p.owner, target: p.target });
     } else if (bonus === 'onde') {
       emit(race, { type: 'shockwave', id: car.id, x: car.x, z: car.z, radius: SHOCK_RADIUS });
       for (const o of race.cars) {
@@ -826,24 +836,42 @@ const arcade = (() => {
     });
   }
 
+  // Fusée : suit la piste (point de la ligne de course en avant) et fonce droit sur sa cible quand elle est proche et visible.
+  // Cible invalide (épave, fantôme, arrivée, hors piste) ou dépassée : réacquisition dans le même sens, sinon tout droit.
   function updateProjectiles(race) {
     const alive = [];
     for (const p of race.projectiles) {
       if (race.time >= p.expiresAt) continue;
       let target = p.target === null ? null : race.cars.find((c) => c.id === p.target);
-      if (!target || !canInteract(target)) target = p.target = null;
-      if (target) { // suit la piste vers la cible, tire droit dessus quand elle est proche
-        const ahead = idxDelta(race, p.trackIndex, target.trackIndex);
-        let ax = target.x, az = target.z;
-        if (ahead * race.spacing > ROCKET_LOOK) {
-          const q = pointAt(race, p.trackIndex + ROCKET_LOOK / race.spacing);
-          ax = q.x + -q.tz * target.lateral; az = q.z + q.tx * target.lateral;
+      if (!isTarget(race, target) || trackGap(race, p, p.dir, target) < -ROCKET_HIT) {
+        target = findTarget(race, p, p.dir, p.dir > 0 ? ROCKET_RANGE_FRONT : ROCKET_RANGE_BACK, p.owner);
+        if ((target ? target.id : null) !== p.target) {
+          p.target = target ? target.id : null;
+          emit(race, { type: 'rocketLock', id: p.id, owner: p.owner, target: p.target });
         }
-        p.heading += clamp(wrapAngle(Math.atan2(ax - p.x, az - p.z) - p.heading), -ROCKET_TURN * STEP, ROCKET_TURN * STEP);
       }
-      p.x += Math.sin(p.heading) * ROCKET_SPEED * STEP; p.z += Math.cos(p.heading) * ROCKET_SPEED * STEP;
+      let direct = false;
+      if (target) {
+        const dx = target.x - p.x, dz = target.z - p.z, d = Math.hypot(dx, dz) || 1;
+        const sees = Math.abs(trackGap(race, p, p.dir, target)) <= ROCKET_SIGHT[0] * d + ROCKET_SIGHT[1];
+        direct = sees && (d < ROCKET_DIRECT || (dx * Math.sin(p.heading) + dz * Math.cos(p.heading)) / d >= ROCKET_AXIS);
+      }
+      let ax, az;
+      if (direct) { ax = target.x; az = target.z; } else {
+        const q = pointAt(race, p.trackIndex + p.dir * ROCKET_LOOK / race.spacing), lat = target ? target.lateral : 0;
+        ax = q.x + -q.tz * lat; az = q.z + q.tx * lat;
+      }
+      const turn = (direct ? ROCKET_TURN_LOCK : ROCKET_TURN) * STEP;
+      p.heading += clamp(wrapAngle(Math.atan2(ax - p.x, az - p.z) - p.heading), -turn, turn);
+      p.x += Math.sin(p.heading) * p.speed * STEP; p.z += Math.cos(p.heading) * p.speed * STEP;
       locate(race, p);
-      if (Math.abs(p.lateral) > race.trackWidth / 2) continue; // éteinte contre le bord
+      if (Math.abs(p.lateral) > race.trackWidth / 2) {
+        if (wallAt(race, p.lateral, p.trackIndex)) { // barrière : explosion sans dégât
+          emit(race, { type: 'projectileHit', id: null, owner: p.owner, kind: p.kind, projectile: p.id, x: p.x, z: p.z, blocked: true, wall: true });
+          continue;
+        }
+        if (Math.abs(p.lateral) > race.trackWidth / 2 + SHOULDER) continue; // éteinte loin de la piste
+      }
       const victim = race.cars.find((c) => c.id !== p.owner && canInteract(c) && !isGhost(race, c)
         && Math.hypot(c.x - p.x, c.z - p.z) < ROCKET_HIT + STYLES[c.style].half);
       if (!victim) { alive.push(p); continue; }
@@ -949,7 +977,8 @@ const arcade = (() => {
   // fireEdge / swapEdge (booleens) : front injecté explicitement pour cet appel, sans passer par le niveau (serveur : un par appui compté).
   // race.events est vidé puis rempli : { type: 'go' | 'wallHit' | 'lap' | 'finish' | 'over'
   //   | 'carHit' {a,b,intensity} | 'damage' {id,amount,source,by} | 'wrecked' {id} | 'respawn' {id}
-  //   | 'pickup' {id,bonus,crate} | 'bonusUsed' {id,bonus,back} | 'projectileHit' {id,owner,kind,projectile,x,z,blocked}
+  //   | 'pickup' {id,bonus,crate} | 'bonusUsed' {id,bonus,back} | 'projectileHit' {id,owner,kind,projectile,x,z,blocked} (id null + wall: true = barrière, sans dégât)
+  //   | 'rocketLock' {id: projectile, owner, target: id|null} (au tir et à chaque changement de cible)
   //   | 'mineHit' {id,owner,x,z,blocked} | 'shockwave' {id,x,z,radius} | 'shieldBlock' {id} | 'boost' {id} | 'boostPad' {id,pad} | 'wrongWay' {id,on} | 'offRoad' {id,on} | 'offTrack' {id}, time, ... }.
   function stepArcade(race, inputs, dt) {
     race.events = [];
@@ -1019,7 +1048,7 @@ const arcade = (() => {
       })),
       pickups: race.pickups.map((k) => (k.active ? 1 : 0)),
       mines: race.mines.map((m) => ({ id: m.id, x: round(m.x, 2), z: round(m.z, 2), owner: m.owner, armedAt: round(m.armedAt, 3), expiresAt: round(m.expiresAt, 3) })),
-      projectiles: race.projectiles.map((p) => ({ id: p.id, kind: p.kind, x: round(p.x, 2), z: round(p.z, 2), heading: round(p.heading, 3), owner: p.owner })),
+      projectiles: race.projectiles.map((p) => ({ id: p.id, kind: p.kind, x: round(p.x, 2), z: round(p.z, 2), heading: round(p.heading, 3), owner: p.owner, target: p.target, speed: p.speed, born: round(p.born, 3) })),
       events: events.map((e) => Object.fromEntries(Object.entries(e).map(([k, v]) => [k, typeof v === 'number' ? round(v, 3) : v]))),
     };
   }
